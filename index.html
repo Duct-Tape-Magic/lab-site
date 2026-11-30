@@ -1078,6 +1078,7 @@
         <select id="lab-access">
           <option value="inherit">Same as its folder</option>
           <option value="public">Everyone (public)</option>
+          <option value="login">Login required (any account)</option>
           <option value="accounts">Selected student accounts</option>
           <option value="admin">Admins only</option>
         </select>
@@ -1175,6 +1176,7 @@
         <select id="folder-access" onchange="onAccessSelectChange('folder')">
           <option value="inherit">Same as the folder above</option>
           <option value="public">Everyone (public)</option>
+          <option value="login">Login required (any account)</option>
           <option value="accounts">Selected student accounts</option>
           <option value="admin">Admins only</option>
         </select>
@@ -2228,6 +2230,7 @@ function labBadges(lab) {
   const acc = effectiveAccess(lab).level;
   if (acc === 'password') b.push(`<span class="badge lock">${escapeHTML(getText('lockedBadge'))}</span>`);
   else if (acc === 'accounts' && isAdmin()) b.push(`<span class="badge lock">${escapeHTML(getText('signInRequiredBadge'))}</span>`);
+  else if (acc === 'login' && isAdmin()) b.push(`<span class="badge lock">Login required</span>`);
   else if (acc === 'admin' && isAdmin()) b.push(`<span class="badge draft">Admin only</span>`);
   return b.join('');
 }
@@ -2266,6 +2269,7 @@ function folderCardHTML(f) {
   if (isAdmin() && f.listed === false) badges.push(`<span class="badge hidden">${escapeHTML(getText('hiddenBadge'))}</span>`);
   if (acc === 'password') badges.push(`<span class="badge lock">${escapeHTML(getText('lockedBadge'))}</span>`);
   if (acc === 'accounts' && isAdmin()) badges.push(`<span class="badge lock">${escapeHTML(getText('signInRequiredBadge'))}</span>`);
+  if (acc === 'login' && isAdmin()) badges.push(`<span class="badge lock">Login required</span>`);
   if (acc === 'admin') badges.push(`<span class="badge draft">Admin only</span>`);
   if (isAdmin() && state.editListed && state.editListed.has(f.id)) badges.push(`<span class="badge">Editors</span>`);
   return `
@@ -2726,7 +2730,7 @@ async function renderLab(view) {
 
   if (!entry) {
     // Either locked for this viewer, or unreachable.
-    if (access.level === 'public' || isAdmin()) {
+    if (access.level === 'public' || isAdmin() || (access.level === 'login' && state.session)) {   // 'login' + logged in = allowed, so this is a failed fetch
       area.innerHTML = `<div class="lock-panel"><h3>${escapeHTML(getText('unavailableTitle'))}</h3><p>${escapeHTML(getText('unavailableBody'))}</p></div>`;
     } else {
       area.innerHTML = lockPanelHTML(lab, access);
@@ -2949,7 +2953,7 @@ function toggleInlinePdf(btn, url) {
 }
 
 function lockPanelHTML(lab, access) {
-  if (access.level === 'accounts') {
+  if (access.level === 'accounts' || access.level === 'login') {
     return `<div class="lock-panel"><h3>${escapeHTML(getText('lockAccountsTitle'))}</h3><p>${escapeHTML(getText('lockAccountsPrompt'))}</p>
       <a class="btn btn-accent" href="#/signin">${escapeHTML(getText('signInButton'))}</a></div>`;
   }
@@ -3528,6 +3532,7 @@ function updateAccessHint() {
   $('lab-access-hint').textContent = {
     inherit: 'Follows whatever the folder allows.',
     public: 'Anyone with the link can open it.',
+    login: 'Anyone who is logged in, with a class code or a Google account, can open it. Visitors who are not logged in never see it.',
     accounts: 'Only the classes and accounts you tick below. Everyone else never sees it.',
     admin: 'Hidden from everyone except admins.'
   }[v] || '';
