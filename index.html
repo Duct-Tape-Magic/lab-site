@@ -2651,7 +2651,7 @@ async function helpAdminStatus(id, status) {
 }
 
 /* ---------- Admin idle timeout: an admin who has not touched the site for 24 hours is signed out.
-   Students are governed only by the Supabase inactivity limit (14 days). The last-activity time lives in
+   Students are governed only by the Supabase inactivity limit (1 year since 2026-11-30; a dashboard setting). The last-activity time lives in
    localStorage so it carries across tabs and reloads. ---------- */
 const ADMIN_IDLE_MS = 24 * 60 * 60 * 1000, ADMIN_IDLE_KEY = 'labsite.admin.lastActive';
 let adminIdleStamp = 0;
