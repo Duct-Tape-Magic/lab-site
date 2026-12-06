@@ -789,6 +789,10 @@
   /* ---------- PDF export document ---------- */
   .pdf-host { position: fixed; left: -10000px; top: 0; width: 710px; background: #fff; z-index: -1; }
   .pdf-doc { width: 710px; padding: 0; background: #fff; color: #111; font-family: var(--font-body); font-size: 13.5px; line-height: 1.6; }
+  /* A dark palette (Graphite) is for the screen. The PDF and the printed page are white, so there every colour that follows the
+     palette goes back to the Original palette; without this the text kept its light colour on white paper (fixed 2026-12-06).
+     applyDesign() puts .palette-dark on <html>. A light palette exports exactly as before. */
+  .palette-dark .pdf-doc { --ink: #1a1a18; --muted: #7d7c75; --rule: rgba(0,0,0,0.1); --rule-strong: rgba(0,0,0,0.25); --bg: #faf9f6; --card-bg: #f3f1ec; --accent: #2f5d8a; }
   .pdf-head { border-bottom: 1px solid #222; padding-bottom: 8px; margin-bottom: 18px; }
   .pdf-title { font-family: var(--font-heading); font-size: 24px; line-height: 1.15; }
   .pdf-meta { font-size: 11px; color: #555; margin-top: 4px; }
@@ -945,6 +949,7 @@
   }
 
   @media print {
+    :root.palette-dark { --ink: #1a1a18 !important; --muted: #7d7c75 !important; --rule: rgba(0,0,0,0.1) !important; --rule-strong: rgba(0,0,0,0.25) !important; --bg: #faf9f6 !important; --card-bg: #f3f1ec !important; --accent: #2f5d8a !important; }   /* !important: the palette is set on <html> itself, which a plain rule cannot override */
     nav, footer, .admin-bar, .banner, .lab-toolbar, .admin-controls, .editor-inline, .lab-footer-nav, .breadcrumb, .slideshow-arrow, .slideshow-dots, .slideshow-counter, .toast, #loading { display: none !important; }
     body { background: white; color: black; font-size: 12pt; }
     .page { padding: 0; max-width: none; }
@@ -4784,6 +4789,7 @@ function applyDesign(d) {
   if (d.cardDivider) document.body.classList.add(d.cardDivider);
   if (d.cardAspect) document.body.classList.add('card-aspect-' + d.cardAspect);
   const dark = isColorDark(d.bg);
+  root.classList.toggle('palette-dark', dark);   // the PDF and print rules turn a dark palette back to the Original one
   root.style.setProperty('--rule', dark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.1)');
   root.style.setProperty('--rule-strong', dark ? 'rgba(255,255,255,0.3)' : 'rgba(0,0,0,0.25)');
   applyBackgroundPattern(d);
