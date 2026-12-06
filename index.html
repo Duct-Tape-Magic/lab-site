@@ -2781,7 +2781,7 @@ function renderLabContent(area, lab, entry, cloud = null, readOnly = false) {
   area.innerHTML = html;
   if (media.length) renderSlideshow(media, $('lab-media-wrap'));
   if (hasReport) rpPrepare(area);
-  if (isTags) ltBind(area, lab.id, cloud, readOnly);
+  if (isTags) ltBind(area, lab.id, cloud, readOnly, readOnly ? {} : { sync: ltCloud });
   if (hasReport) rpBind(area, lab);
   renderMathIn(Array.from(area.querySelectorAll('.lab-body')));
   socFullpageSync();   // SOC-FULLPAGE
@@ -5673,8 +5673,6 @@ async function ltSwitchUser(userId) {   // on sign-in: move anonymous local work
     }
   } catch (e) { /* ignore */ }
 }
-function ltLoad(labId) { try { return JSON.parse(localStorage.getItem(ltKey(labId)) || '{}'); } catch (e) { return {}; } }
-function ltStore(labId, entries) { try { localStorage.setItem(ltKey(labId), JSON.stringify(entries)); return true; } catch (e) { return false; } }
 function idb() {
   if (idb._p) return idb._p;
   idb._p = new Promise((res, rej) => {
@@ -5742,11 +5740,46 @@ async function fileToDataUrl(file, maxEdge = 1400, quality = 0.8) {
 async function ltFetchCloud(labId) {
   if (!sb || !hasAccount() || state.source !== 'live') return null;
   try {
-    const { data, error } = await sb.from('lab_entries').select('data, updated_at').eq('lab_id', labId).eq('user_id', state.session.user.id).maybeSingle();
-    if (error) return null;            // unknown state: do not push over it
-    return data || { none: true };     // the account has no copy yet: local work may be pushed
+    const { data, error } = await sb.from('lab_entries').select('data, updated_at, version').eq('lab_id', labId).eq('user_id', state.session.user.id).maybeSingle();
+    if (error) return null;            // unknown state: nothing is decided on it
+    return data || { none: true };     // the account has no copy yet
   } catch (e) { return null; }
 }
+/* ---------- Entry sync (2026-12-06): a save sends only the fields that changed, and an open page looks for news ----------
+   Before this, every save uploaded the device's WHOLE copy of a lab and the newer whole copy won (by device clock). A page left
+   open on a second device or tab therefore replaced whatever another device had saved since it was opened.
+   Now (supabase/entry-sync-2026-12-06.sql):
+     * a device remembers which fields it changed and has not sent yet (entries._sync.dirty, saved with the device copy) and sends
+       exactly those through save_entry_changes(): fields to write and fields that were emptied. The database merges and stamps
+       the time. Unsent changes survive a failed upload, a closed tab and a restart, and are sent again;
+     * every saved lab has a version number that moves on each change. The device keeps the version its copy matches
+       (entries._sync.v). Opening a lab, coming back to the tab, and every 20 seconds while the page is on screen, the page asks
+       for the number; when it moved, it fetches the account's copy, lays its own unsent changes on top, and shows what changed;
+     * no clock decides anything, with one exception: the first time a device copy from before this change meets the account's
+       copy (it has no _sync yet), the old "newer copy wins" rule is used once, and even then nothing is removed from the account.
+   _savedAt and _sync never leave the device. ltCloud is the real transport; entriesSelfTest passes a made-up one. */
+const LT_LOCAL_ONLY = ['_savedAt', '_sync'];
+const LT_SYNC_EVERY_MS = 20000;
+function ltCloudData(entries) { const d = { ...(entries || {}) }; for (const k of LT_LOCAL_ONLY) delete d[k]; return d; }
+function ltSameValue(a, b) { return a === b || (a != null && b != null && typeof a === 'object' && typeof b === 'object' && JSON.stringify(a) === JSON.stringify(b)); }
+const ltCloud = {
+  ready(uid) { return !!sb && !!uid && state.source === 'live' && !!state.session && state.session.user.id === uid; },   // still the account this page was opened by
+  fetch(labId) { return ltFetchCloud(labId); },
+  async version(labId) {   // → number, null (no saved copy), or undefined (could not ask)
+    try {
+      const { data, error } = await sb.from('lab_entries').select('version').eq('lab_id', labId).eq('user_id', state.session.user.id).maybeSingle();
+      return error ? undefined : (data ? data.version : null);
+    } catch (e) { return undefined; }
+  },
+  async save(labId, set, remove) {   // → { prev, version } or null (not saved: the changes stay marked unsent)
+    try {
+      const { data, error } = await sb.rpc('save_entry_changes', { p_lab_id: labId, p_set: set, p_remove: remove });
+      if (error) { console.warn('cloud save failed:', error.message); return null; }
+      return data || null;
+    } catch (e) { console.warn('cloud save failed:', e && e.message); return null; }
+  },
+};
+const ltBindings = new Map();   // device-copy key → the bind that owns that copy now; a re-render retires the one before it
 // Text of an answer box with its line breaks. Chrome's insertText wraps pasted lines in <div>s, which textContent would flatten;
 // innerText turns block boundaries back into newlines (on a hidden pane it falls back to textContent, which is still correct for typed text).
 function ltFieldText(el) { const t = el.innerText != null ? el.innerText : el.textContent; return t.replace(/\r\n?/g, '\n').replace(/\n$/, ''); }
@@ -5764,30 +5797,122 @@ function ltInsertPlainText(el, text) {
 // An admin's entries stayed on each device until 2026-11-23, so two devices may hold different work on the same lab. The first time the
 // account copy replaces a device's own copy of a lab, that device copy is kept under 'labsite.presync.<user>:<lab>' (once per lab; never deleted, nothing reads it back by itself).
 function ltKeepPresync(labId, entries) { try { const k = 'labsite.presync.' + ltScope() + labId; if (!localStorage.getItem(k)) localStorage.setItem(k, JSON.stringify(entries)); } catch (e) { /* ignore */ } }
-function ltBind(area, labId, cloud = null, readOnly = false) {
-  let entries = readOnly ? { ...(cloud?.data || {}) } : ltLoad(labId);
+// opt.sync: the transport that keeps this lab in step with the account (ltCloud on a lab page; none for the builder preview, the
+// widget demo and a read-only review, whose entries stay where they are). opt.localId: another device-copy name (the self-test's second device).
+function ltBind(area, labId, cloud = null, readOnly = false, opt = {}) {
+  const T = !readOnly && opt.sync ? opt.sync : null, localId = opt.localId || labId;
+  const uid = state.session && state.session.user ? state.session.user.id : null, bindKey = ltKey(localId);
+  if (T) { const before = ltBindings.get(bindKey); if (before) before.retire(); }   // its last keystrokes reach the device copy before we read it
+  const entries = readOnly ? { ...(cloud?.data || {}) } : (() => { try { return JSON.parse(localStorage.getItem(bindKey) || '{}') || {}; } catch (e) { return {}; } })();   // one object for the life of the page: the widget host and every handler hold it
   let photoReset = Promise.resolve();   // awaited before any device photo is read
-  if (!readOnly) {
-    // Merge with the account copy (a student's or an admin's own): newer side wins; the older side is brought up to date.
-    const useCloud = !!(cloud && cloud.data && (!entries._savedAt || new Date(cloud.updated_at) > new Date(entries._savedAt)));
-    if (useCloud) {
-      // An admin moved this lab's work here from another account (supabase/merge-2026-11-22.sql): the photos on this device belong to the copy it replaced
-      if (cloud.data._moved && cloud.data._moved !== entries._moved) photoReset = ltPhotoSetAside(labId, cloud.data._moved);
-      if (isRealAdmin() && entries._savedAt) ltKeepPresync(labId, entries);
-      entries = { ...cloud.data, _savedAt: cloud.updated_at }; ltStore(labId, entries);
+  let timer = null, cloudTimer = null, storeWarned = false, retired = false;
+  // ---- sync state (see "Entry sync" above) ----
+  const dirty = new Set();   // fields changed on this device that the account has not confirmed
+  let baseV = null;          // the account version this device copy matches (null: none known, or the account has no copy)
+  let shadow = {};           // the fields as of the last look, to see what changed since
+  let stale = false;         // the account is known (or must be assumed) to hold news this copy has not taken yet
+  let legacyAt = false;      // a device copy from before 2026-12-06 that has not met the account's copy yet: its _savedAt, or '' when it has none
+  let chain = Promise.resolve(), queued = false, lastTyped = 0, lastLook = 0, mirrorsStale = false, showing = false;
+  const waiting = new Set(); // fields that hold news but are being typed in: shown when the student leaves them
+  const note = () => {       // which fields changed on this device since the last look
+    const cur = ltCloudData(entries);
+    for (const k of Object.keys(cur)) if (!(k in shadow) || !ltSameValue(cur[k], shadow[k])) dirty.add(k);
+    for (const k of Object.keys(shadow)) if (!(k in cur)) dirty.add(k);
+    shadow = cur;
+  };
+  const store = () => {      // the device copy, with what is still unsent
+    if (retired) return true;
+    if (T) { entries._sync = { v: baseV, dirty: [...dirty] }; if (legacyAt !== false) entries._sync.legacy = legacyAt; }
+    try { localStorage.setItem(bindKey, JSON.stringify(entries)); return true; } catch (e) { return false; }   // always the key this page opened with: a sign-out while a request is out must not move the copy to another compartment
+  };
+  // The account's copy arrives (c: { data, version, updated_at } or { none: true }). This device's unsent changes stay on top;
+  // every other field takes the account's value. → the fields whose value on this device changed.
+  const merge = c => {
+    note();
+    const remote = c.none ? {} : ltCloudData(c.data || {});
+    if (legacyAt !== false) {   // once per device copy
+      const mine = ltCloudData(entries), differs = k => !(k in remote) || !ltSameValue(mine[k], remote[k]);
+      if (c.none || (legacyAt && new Date(legacyAt) > new Date(c.updated_at))) Object.keys(mine).filter(differs).forEach(k => dirty.add(k));   // this device was saved last: its fields are sent (written, never removed)
+      else if (Object.keys(mine).some(differs)) ltKeepPresync(localId, { ...mine, _savedAt: legacyAt });   // the account was saved last and is shown; what this device held is kept aside, never deleted
+      legacyAt = false;
     }
-    else if (cloud && entries._savedAt && (cloud.none || new Date(entries._savedAt) > new Date(cloud.updated_at))) ltPushCloud(labId, entries);   // local is newer, or the account has nothing yet
+    const target = { ...remote };
+    for (const k of dirty) { if (k in entries) target[k] = entries[k]; else delete target[k]; }
+    const cur = ltCloudData(entries), changed = [];
+    for (const k of new Set([...Object.keys(cur), ...Object.keys(target)])) if ((k in cur) !== (k in target) || !ltSameValue(cur[k], target[k])) changed.push(k);
+    for (const k of [...dirty]) if ((k in remote) === (k in entries) && (!(k in remote) || ltSameValue(remote[k], entries[k]))) dirty.delete(k);   // the account already holds it
+    for (const k of Object.keys(cur)) if (!(k in target)) delete entries[k];
+    Object.assign(entries, target);
+    shadow = { ...target };
+    baseV = c.none ? null : (c.version == null ? null : c.version);
+    if (!dirty.size && !c.none && c.updated_at) entries._savedAt = c.updated_at;
+    stale = false;
+    return changed;
+  };
+  if (T) {
+    const meta = entries._sync && typeof entries._sync === 'object' ? entries._sync : null;
+    if (meta) { baseV = meta.v == null ? null : meta.v; (Array.isArray(meta.dirty) ? meta.dirty : []).forEach(k => dirty.add(String(k))); if ('legacy' in meta) legacyAt = meta.legacy || ''; }   // legacy: typed in since, but still has not met the account's copy
+    else if (Object.keys(ltCloudData(entries)).length) legacyAt = entries._savedAt || '';
+    shadow = ltCloudData(entries);
+    if (cloud) {
+      // An admin moved this lab's work here from another account (supabase/merge-2026-11-22.sql): the photos on this device belong to the copy it replaced
+      if (!cloud.none && cloud.data && cloud.data._moved && cloud.data._moved !== entries._moved) photoReset = ltPhotoSetAside(labId, cloud.data._moved);
+      merge(cloud); store();
+    } else stale = true;   // the account's copy could not be read (or nobody is signed in): asked again by the first check
   }
-  let timer = null, cloudTimer = null, pushInFlight = null, storeWarned = false;
   const flash = () => { const el = area.querySelector('.lt-saved'); if (!el) return; el.classList.add('show'); clearTimeout(flash._t); flash._t = setTimeout(() => el.classList.remove('show'), 1200); };
+  const storeNow = () => {   // the device copy, at once
+    clearTimeout(timer); timer = null;
+    if (T) note();
+    entries._savedAt = new Date().toISOString();
+    if (store()) { flash(); return true; }
+    if (!storeWarned) { storeWarned = true; toast(getText('entriesSaveFailed'), true); }   // storage blocked or full: do not pretend
+    return false;
+  };
   const save = () => {
-    if (readOnly) return;
-    clearTimeout(timer); timer = setTimeout(() => {
-      entries._savedAt = new Date().toISOString();
-      if (ltStore(labId, entries)) flash();
-      else if (!storeWarned) { storeWarned = true; toast(getText('entriesSaveFailed'), true); }   // storage blocked or full: do not pretend
-    }, 300);
-    if (hasAccount()) { clearTimeout(cloudTimer); cloudTimer = setTimeout(() => { pushInFlight = ltPushCloud(labId, entries).finally(() => { pushInFlight = null; }); }, 1500); }
+    if (readOnly || retired) return;
+    lastTyped = Date.now();
+    clearTimeout(timer); timer = setTimeout(storeNow, 300);
+    if (T) { clearTimeout(cloudTimer); cloudTimer = setTimeout(() => { cloudTimer = null; syncNow(); }, 1500); }
+  };
+  const recording = () => !!(area._ltWidgetHost && area._ltWidgetHost.recording && area._ltWidgetHost.recording());
+  // One sync at a time, in order: send what is unsent, then (while the page is still shown) look for news.
+  const syncNow = () => {
+    if (!T || retired || queued) return chain;
+    queued = true;
+    chain = chain.then(async () => {
+      queued = false;
+      if (retired || !T.ready(uid)) return;
+      note();
+      let pushed = false;
+      if (dirty.size) {
+        const keys = [...dirty], sent = new Map(), set = {}, remove = [];
+        for (const k of keys) { const has = k in entries; sent.set(k, [has, entries[k]]); if (has) set[k] = entries[k]; else remove.push(k); }
+        const r = await T.save(labId, set, remove);
+        if (retired) return;
+        if (r) {
+          note();   // typed while the request was out
+          for (const k of keys) { const [had, val] = sent.get(k); if ((k in entries) === had && (!had || ltSameValue(entries[k], val))) dirty.delete(k); }   // changed again meanwhile: still unsent
+          const prev = r.prev == null ? null : r.prev;
+          if (prev === baseV) baseV = r.version == null ? null : r.version; else stale = true;   // another device saved in between
+          pushed = true; store();
+        }
+      }
+      if (!area.isConnected) return;   // the student left this page: nothing to show
+      if (!stale) {
+        if (pushed) return;            // the save itself said nobody else saved
+        const v = await T.version(labId);
+        if (retired || v === undefined || v === baseV) return;
+        stale = true;
+      }
+      if (recording()) return;         // a run is being recorded here: the news waits until it ends
+      const c = await T.fetch(labId);
+      if (!c || retired || !area.isConnected || recording()) return;
+      if (!c.none && c.data && c.data._moved && c.data._moved !== entries._moved && area.id === 'lab-content-area') { storeNow(); render(); return; }   // an admin moved work between accounts: open the lab afresh (photos included)
+      const changed = merge(c); store(); show(changed);
+      if (dirty.size && !cloudTimer) cloudTimer = setTimeout(() => { cloudTimer = null; syncNow(); }, 1500);
+    }).catch(e => { queued = false; console.warn('entry sync:', e && e.message ? e.message : e); });
+    return chain;
   };
 
   // extra table rows first, so their fields exist before restore
@@ -5801,11 +5926,17 @@ function ltBind(area, labId, cloud = null, readOnly = false) {
       tr.innerHTML = Array.from({ length: cols }, (_, ci) => `<td class="lt-cell" contenteditable="plaintext-only" data-field="${id}.r${r}c${ci + 1}"></td>`).join('');
       tbody.appendChild(tr); return tr;
     };
+    const base = tbody.children.length;   // the rows the lab itself gives the table
     const extra = parseInt(entries[id + '.rows'], 10) || 0;
     for (let k = 0; k < extra; k++) addRow();
     const addRowBound = () => { const tr = addRow(); entries[id + '.rows'] = (parseInt(entries[id + '.rows'], 10) || 0) + 1; tr.querySelectorAll('.lt-cell').forEach(bindField); return tr; };
     if (btn) btn.addEventListener('click', () => { addRowBound(); save(); });
-    tableApi.set(id, { id, cols, tbody, canAdd: !!btn && !readOnly, addRow: addRowBound });
+    const fitRows = () => {   // news from another device changed how many rows were added: follow it (a row being typed in stays)
+      const want = base + (parseInt(entries[id + '.rows'], 10) || 0);
+      while (tbody.children.length < want) addRow().querySelectorAll('.lt-cell').forEach(bindField);
+      while (tbody.children.length > want && tbody.children.length > base && !tbody.lastElementChild.contains(document.activeElement)) tbody.lastElementChild.remove();
+    };
+    tableApi.set(id, { id, cols, tbody, canAdd: !!btn && !readOnly, addRow: addRowBound, fitRows });
   });
 
   area.querySelectorAll('.lt-table-toggle').forEach(btn => btn.addEventListener('click', () => {   // \datatable[view=collapsed]; nothing is saved, it opens closed every time
@@ -5822,10 +5953,13 @@ function ltBind(area, labId, cloud = null, readOnly = false) {
     const det = el.closest('details.lt-notes'); if (det && entries[id]) det.open = true;
   }
   area.querySelectorAll('[data-field]').forEach(bindField);
+  const choiceShow = new Map();   // choice id → what shows its saved ticks again
   area.querySelectorAll('.lt-choice').forEach(box => {   // \choice: saved as the chosen choice text(s); a reworded choice simply shows unticked, nothing is deleted
     const id = box.dataset.choice, inputs = Array.from(box.querySelectorAll('input'));
-    const chosen = new Set(String(entries[id] || '').split('\n').filter(Boolean));
-    inputs.forEach(inp => { inp.checked = chosen.has(inp.dataset.text); });
+    const showChoice = () => { const chosen = new Set(String(entries[id] || '').split('\n').filter(Boolean)); inputs.forEach(inp => { inp.checked = chosen.has(inp.dataset.text); }); };
+    showChoice();
+    if (!choiceShow.has(id)) choiceShow.set(id, []);
+    choiceShow.get(id).push(() => { showChoice(); if (box.classList.contains('rp-section')) rpUpdateMeter(box); return box; });
     if (readOnly) return;
     const commit = () => { const picked = inputs.filter(i => i.checked).map(i => i.dataset.text); const v = picked.join('\n'); if (v) entries[id] = v; else delete entries[id]; save(); if (box.classList.contains('rp-section')) rpUpdateMeter(box); };
     box.addEventListener('change', commit);
@@ -5881,6 +6015,69 @@ function ltBind(area, labId, cloud = null, readOnly = false) {
     if (rm) rm.addEventListener('click', () => removeSlot(1));
     prev.addEventListener('click', e => { const b = e.target.closest('.lt-photo-item-remove'); if (b) removeSlot(parseInt(b.dataset.slot, 10)); });
   });
+  // News from another device, shown without reloading. Never under the cursor: a field typed in during the last 15 seconds waits until the student leaves it.
+  const showField = el => { const v = entries[el.dataset.field], text = v == null ? '' : String(v); if (el.textContent !== text) el.textContent = text; const det = el.closest('details.lt-notes'); if (det && text) det.open = true; };
+  const show = changed => {
+    if (!changed.length || !area.isConnected) return;
+    const typing = Date.now() - lastTyped < 15000, active = document.activeElement, told = new Set();
+    for (const k of changed) if (k.endsWith('.rows')) { const api = tableApi.get(k.slice(0, -5)); if (api) { api.fitRows(); told.add(api.tbody); } }
+    const fields = new Map(); area.querySelectorAll('[data-field]').forEach(el => { if (!fields.has(el.dataset.field) && !el.closest('.rp-mirror')) fields.set(el.dataset.field, el); });   // the originals; report copies follow through rpRefreshMirrors
+    const checks = new Map(); area.querySelectorAll('[data-check]').forEach(cb => { if (!cb.closest('.rp-mirror')) checks.set(cb.dataset.check, cb); });
+    for (const k of changed) {
+      const el = fields.get(k);
+      if (el) { if (el === active && typing) { waiting.add(el); continue; } showField(el); told.add(el.closest('tbody') || el.parentElement); continue; }
+      const boxes = choiceShow.get(k);
+      if (boxes) { boxes.forEach(fn => { const box = fn(); told.add(box.parentElement); }); continue; }
+      const cb = checks.get(k);
+      if (cb) { cb.checked = !!entries[k]; told.add(cb.parentElement); }
+    }
+    if (active && active !== document.body && area.contains(active) && active.closest('.rp-mirror') && !typing) active.blur();   // a report copy left focused long ago must not write its old text back
+    mirrorsStale = true;
+    // told from beside each field, as after typing: graphs, word counts and report copies follow, and no field's own typing handler runs
+    showing = true;
+    try { told.forEach(n => { if (n) n.dispatchEvent(new Event('input', { bubbles: true })); }); } finally { showing = false; }
+  };
+  if (T) {
+    area.addEventListener('input', e => { if (showing) return; lastTyped = Date.now(); if (waiting.size && e.target && waiting.has(e.target)) waiting.delete(e.target); }, true);
+    const settle = () => {   // news that waited for the student to finish typing: shown once they left the field, or stopped typing in it
+      if (retired || !area.isConnected) return;
+      const typing = Date.now() - lastTyped < 15000;
+      for (const el of [...waiting]) {
+        if (el === document.activeElement && typing) continue;
+        waiting.delete(el); if (!el.isConnected) continue;
+        showField(el); showing = true; try { (el.closest('tbody') || el.parentElement).dispatchEvent(new Event('input', { bubbles: true })); } finally { showing = false; }
+      }
+      if (mirrorsStale && !waiting.size && area.querySelector('.rp-mirror')) { mirrorsStale = false; rpRefreshMirrors(area); }
+    };
+    area.addEventListener('focusout', () => setTimeout(settle, 0));
+    const ac = new AbortController();
+    const stop = () => { clearInterval(tick); ac.abort(); };
+    const look = () => {
+      if (retired || !area.isConnected) { stop(); return; }
+      settle();
+      if (document.hidden || Date.now() - lastLook < 3000) return;   // coming back to a tab fires two events at once: one look is enough
+      lastLook = Date.now(); syncNow();
+    };
+    const tick = setInterval(look, LT_SYNC_EVERY_MS);
+    document.addEventListener('visibilitychange', () => {
+      if (retired) { stop(); return; }
+      if (!document.hidden) { look(); return; }
+      if (timer) storeNow();                                                                             // leaving the tab: the device copy now,
+      if (cloudTimer || dirty.size) { clearTimeout(cloudTimer); cloudTimer = null; syncNow(); }          // and the upload without waiting out the pause
+    }, { signal: ac.signal });
+    window.addEventListener('pagehide', () => { if (!retired && timer) storeNow(); }, { signal: ac.signal });
+    window.addEventListener('focus', look, { signal: ac.signal });
+    window.addEventListener('online', look, { signal: ac.signal });
+    ltBindings.set(bindKey, { retire() {   // a newer bind of the same device copy takes over (re-render), or the copy is being cleared
+      if (retired) return;
+      if (timer) storeNow();
+      clearTimeout(timer); clearTimeout(cloudTimer); timer = cloudTimer = null; retired = true; stop();
+      if (ltBindings.get(bindKey) === me) ltBindings.delete(bindKey);
+    } });
+    const me = ltBindings.get(bindKey);
+    area._ltSync = { now: syncNow, settle, state: () => ({ v: baseV, dirty: [...dirty].sort(), stale, waiting: waiting.size }) };   // for entriesSelfTest
+    if (dirty.size || stale) syncNow();   // unsent work from an earlier visit, or an account copy that could not be read while opening
+  }
   area._ltWidgetHost = ltWidgetHost({ labId, readOnly, tableApi, entries, save });   // before the graphs: a graph asks it which recorded runs it may offer Delete for
   ltBindGraphs(area);
   ltBindWidgets(area, area._ltWidgetHost);   // the host is exposed for entriesSelfTest
@@ -5892,24 +6089,18 @@ function ltBind(area, labId, cloud = null, readOnly = false) {
   const clearBtn = area.querySelector('.lt-clear');
   if (clearBtn) clearBtn.addEventListener('click', async () => {
     if (!confirm(getText('entriesClearConfirm'))) return;
-    clearTimeout(timer); clearTimeout(cloudTimer);   // a pending autosave must not re-create what we are clearing
-    if (pushInFlight) { try { await pushInFlight; } catch (e) { /* ignore */ } }   // nor an upload that already left
+    clearTimeout(timer); clearTimeout(cloudTimer); timer = cloudTimer = null;   // a pending autosave must not re-create what we are clearing
+    const wasRetired = retired; retired = true;   // from here this page sends and stores nothing more
+    try { await chain; } catch (e) { /* ignore */ }   // nor may an upload that already left arrive after the delete
     if (hasAccount() && sb && state.source === 'live') {   // the account copy too, or the next load would just restore it
       const { error } = await sb.from('lab_entries').delete().eq('lab_id', labId).eq('user_id', state.session.user.id);
-      if (error) { toast(getText('entriesClearFailed'), true); return; }
+      if (error) { retired = wasRetired; toast(getText('entriesClearFailed'), true); return; }
     }
-    try { localStorage.removeItem(ltKey(labId)); } catch (e) { /* ignore */ }
+    try { localStorage.removeItem(bindKey); } catch (e) { /* ignore */ }
     for (const k of await ltPhotoKeys(ltScope() + labId + '|')) await ltPhotoDel(k);
     if (hasAccount() && sb && state.source === 'live') { try { await removePrivatePrefix(`photos/${state.session.user.id}/${labId}`); } catch (e) { /* ignore */ } }
     render();
   });
-}
-
-async function ltPushCloud(labId, entries) {
-  if (!sb || !hasAccount() || state.source !== 'live') return;
-  const data = { ...entries }; delete data._savedAt;
-  const { error } = await sb.from('lab_entries').upsert({ user_id: state.session.user.id, lab_id: labId, data, updated_at: entries._savedAt || new Date().toISOString() });
-  if (error) console.warn('cloud save failed:', error.message);
 }
 
 /* ---------- \graph: live charts from data tables ---------- */
@@ -6439,6 +6630,7 @@ function ltWidgetHost({ labId, readOnly, tableApi, entries, save }) {
   return {
     labId, readOnly,
     runBusy(id) { return busy.has(id); },
+    recording() { return busy.size > 0; },   // any run being written right now: news from another device waits for it to end
     runMix(id, opts, seconds) {   // the delay of one run, written like a typed cell
       if (readOnly || !runIds(opts).includes(id)) return false;
       const td = putMix(id, opts, seconds); if (!td) return false;
@@ -9704,8 +9896,121 @@ Value: \\input[id=f]{}
     const saved4 = JSON.parse(localStorage.getItem(ltKey(labId)) || '{}');
     if (Object.keys(saved4).some(k => k.startsWith('runa.')) || 'mixt.r1c2' in saved4 || host.querySelector('[data-field="mixt.r1c2"]').textContent !== '') throw new Error('clearing a run left saved cells behind');
     for (const k of Object.keys(saved2)) if (!k.startsWith('_') && saved4[k] !== saved2[k]) throw new Error(`clearing a run changed ${k}`);
+    await entriesSyncSelfTest(r);
     console.log('entriesSelfTest: OK'); return true;
   } finally { host.remove(); localStorage.removeItem(ltKey(labId)); }
+}
+// Entry sync (2026-12-06): several devices on one account, against a made-up account copy that behaves like save_entry_changes()
+// (supabase/entry-sync-test.sql tests the real one). Nothing here reaches the network.
+async function entriesSyncSelfTest(r) {
+  const lab = 'selftest-sync-' + Date.now(), devs = [], acct = { row: null, seq: 0, fail: false, saves: [] };
+  const fake = {
+    ready: () => true,
+    async fetch() { return acct.row ? JSON.parse(JSON.stringify(acct.row)) : { none: true }; },
+    async version() { return acct.row ? acct.row.version : null; },
+    async save(id, set, remove) {
+      if (acct.fail) return null;
+      if ('_sync' in set || '_savedAt' in set) throw new Error('a device-only key was uploaded');
+      acct.saves.push({ set: Object.keys(set), remove: remove.slice() });
+      const prev = acct.row ? acct.row.version : null;
+      if (!acct.row) { if (!Object.keys(set).length) return { prev: null, version: null }; acct.row = { data: {} }; }
+      const was = JSON.stringify(acct.row.data);
+      remove.forEach(k => { delete acct.row.data[k]; }); Object.assign(acct.row.data, JSON.parse(JSON.stringify(set)));
+      if (prev === null || JSON.stringify(acct.row.data) !== was) acct.row.version = ++acct.seq;
+      acct.row.updated_at = new Date().toISOString();
+      return { prev, version: acct.row.version };
+    },
+  };
+  const keyOf = dev => ltKey(lab + '#' + dev), lastSave = () => acct.saves[acct.saves.length - 1] || { set: [], remove: [] };
+  const open = async dev => {
+    const h = document.createElement('div'); h.style.cssText = 'position:absolute;left:-9999px;top:0;width:800px'; document.body.appendChild(h);
+    h.innerHTML = buildLabTagsHTML(r, { id: lab, title: 'Self test' });
+    rpPrepare(h); ltBind(h, lab, await fake.fetch(), false, { sync: fake, localId: lab + '#' + dev }); rpBind(h, null);
+    devs.push(h); return h;
+  };
+  const fld = (h, id) => Array.from(h.querySelectorAll(`[data-field="${id}"]`)).find(el => !el.closest('.rp-mirror')) || null;
+  const text = (h, id) => { const el = fld(h, id); return el ? el.textContent : null; };
+  const type = (h, id, t) => { const el = fld(h, id); el.textContent = t; el.dispatchEvent(new Event('input', { bubbles: true })); };
+  const ro = { runs: 'runa', timecolumn: 'c1', columns: 'c2;c3;c4', mixtable: 'mixt' };
+  const old = { 'steps.step1': 'note 1', 'tbl.r1c1': '1.5', 'tbl.r1c2': '2', q: 'answer', n: 'my notes', f: '42', pick: 'A\nC', _savedAt: '2026-01-01T00:00:00.000Z' };
+  try {
+    // a device copy from before this change, and an account with nothing: the whole copy goes up once, field by field
+    localStorage.setItem(keyOf('A'), JSON.stringify(old));
+    let A = await open('A'); await A._ltSync.now();
+    const want = { ...old }; delete want._savedAt;
+    if (!acct.row || JSON.stringify(Object.keys(acct.row.data).sort()) !== JSON.stringify(Object.keys(want).sort()) || acct.row.data.q !== 'answer') throw new Error('an older device copy did not reach an empty account: ' + JSON.stringify(acct.row));
+    if (A._ltSync.state().dirty.length || A._ltSync.state().v !== acct.row.version) throw new Error('after its upload the device still holds unsent changes');
+    // a second device opens the lab and sees it
+    const B = await open('B');
+    if (text(B, 'q') !== 'answer' || text(B, 'tbl.r1c1') !== '1.5' || B._ltSync.state().v !== acct.row.version) throw new Error('a new device did not show the account copy');
+    // THE case this exists for: the phone records a run; the laptop, opened before that, types one answer. The run must survive.
+    const HA = A._ltWidgetHost, w = HA.runWriter('runa', ro); w.add('0', ['1', '', '0.5']); w.add('1', ['0.9', '', '0.4']); w.end(); HA.runMix('runa', ro, '7.5');
+    await A._ltSync.now();
+    if (acct.row.data['runa.r2c2'] !== '0.9' || acct.row.data['runa.rows'] !== 2 || acct.row.data['mixt.r1c2'] !== '7.5') throw new Error('a recorded run did not reach the account');
+    if (lastSave().set.some(k => !k.startsWith('runa.') && k !== 'mixt.r1c2') || lastSave().remove.length) throw new Error('recording a run uploaded other fields too: ' + JSON.stringify(lastSave()));
+    type(B, 'q', 'from the laptop'); await B._ltSync.now();
+    if (acct.row.data.q !== 'from the laptop') throw new Error('the laptop answer did not reach the account');
+    if (acct.row.data['runa.r2c2'] !== '0.9' || acct.row.data['runa.rows'] !== 2 || acct.row.data['tbl.r1c1'] !== '1.5') throw new Error('typing on a stale page removed work saved by another device');
+    if (JSON.stringify(acct.saves.filter(x => x.set.includes('q')).pop()) !== JSON.stringify({ set: ['q'], remove: [] })) throw new Error('one typed answer uploaded more than that answer');
+    // …and that save told the laptop another device had saved: it now shows the run without a reload, graph included
+    if (B._ltWidgetHost.runs(ro)[0].rows !== 2 || text(B, 'runa.r2c2') !== '0.9' || text(B, 'mixt.r1c2') !== '7.5') throw new Error('the stale page did not take the other device\'s run');
+    const gB = B.querySelector('.lt-graph[data-graph="grun"]'); ltRenderGraph(B, gB); if (!gB.querySelector('.lt-graph-delete')) throw new Error('the graph on the stale page did not follow the run');
+    // the phone looks for news and shows the laptop's answer
+    await A._ltSync.now();
+    if (text(A, 'q') !== 'from the laptop') throw new Error('a look for news did not show the other device\'s answer');
+    await new Promise(res => setTimeout(res, 350));
+    const mA = A.querySelector('[data-mirror-table="tbl"] .rp-table'); if (!mA || !mA.textContent.includes('1.5')) throw new Error('report copy lost its data after a sync');
+    // deleting is a change too: a deleted run goes from the account and from the other device
+    HA.runClear('runa', ro); await A._ltSync.now();
+    if (Object.keys(acct.row.data).some(k => k.startsWith('runa.')) || 'mixt.r1c2' in acct.row.data || !lastSave().remove.includes('runa.r1c1')) throw new Error('a deleted run stayed in the account');
+    await B._ltSync.now();
+    if (B._ltWidgetHost.runs(ro)[0].rows !== 0 || B.querySelector('.lt-table-wrap[data-table="runa"] tbody').children.length !== 0 || text(B, 'mixt.r1c2') !== '') throw new Error('a run deleted on one device stayed on the other');
+    if (text(B, 'q') !== 'from the laptop' || text(B, 'tbl.r1c1') !== '1.5') throw new Error('deleting a run touched other fields on the other device');
+    // ticks: set on one device, shown on the other; all unticked empties the field everywhere
+    const picks = h => Array.from(h.querySelectorAll('.lt-choice[data-choice="pick"] input'));
+    picks(B)[1].checked = true; picks(B)[1].dispatchEvent(new Event('change', { bubbles: true })); await B._ltSync.now(); await A._ltSync.now();
+    if (acct.row.data.pick !== 'A\nB\nC' || picks(A).some(i => !i.checked)) throw new Error('a tick did not reach the other device');
+    picks(B).forEach(i => { i.checked = false; }); picks(B)[0].dispatchEvent(new Event('change', { bubbles: true })); await B._ltSync.now(); await A._ltSync.now();
+    if ('pick' in acct.row.data || picks(A).some(i => i.checked)) throw new Error('unticking everything did not empty the choice on the other device');
+    // an upload that fails keeps the change marked unsent, on the device, and a reopened page sends it
+    acct.fail = true; type(A, 'n', 'typed with no connection'); await A._ltSync.now();
+    if (!A._ltSync.state().dirty.includes('n') || acct.row.data.n !== 'my notes') throw new Error('a failed upload was treated as sent');
+    A = await open('A');   // the same device opens the lab again (the page before it hands over its last keystrokes)
+    const kept = JSON.parse(localStorage.getItem(keyOf('A')) || '{}');
+    if (kept.n !== 'typed with no connection' || !kept._sync || !kept._sync.dirty.includes('n')) throw new Error('the unsent change was not kept on the device');
+    if (text(A, 'n') !== 'typed with no connection') throw new Error('reopening showed the account copy over an unsent change');
+    acct.fail = false; await A._ltSync.now();
+    if (acct.row.data.n !== 'typed with no connection' || A._ltSync.state().dirty.length) throw new Error('the unsent change was not sent after the connection came back');
+    // the same field on both devices: the last save wins, for that field only
+    type(A, 'q', 'phone'); type(B, 'q', 'laptop, later'); type(B, 'f', '99'); await A._ltSync.now(); await B._ltSync.now(); await A._ltSync.now();
+    if (acct.row.data.q !== 'laptop, later' || text(A, 'q') !== 'laptop, later' || text(A, 'f') !== '99' || text(A, 'n') !== 'typed with no connection') throw new Error('two devices on one field did not settle on the last save');
+    // while a run is being recorded, news waits; the recording itself still goes up
+    const w2 = A._ltWidgetHost.runWriter('runa', ro); w2.add('0', ['1', '', '1']);
+    type(B, 'f', '100'); await B._ltSync.now(); await A._ltSync.now();
+    if (text(A, 'f') !== '99' || !A._ltSync.state().stale || acct.row.data['runa.r1c2'] !== '1') throw new Error('news was shown during a recording, or the recording did not upload');
+    w2.end(); await A._ltSync.now();
+    if (text(A, 'f') !== '100' || A._ltSync.state().stale) throw new Error('news held back during a recording was not shown after it');
+    // an older device copy (from before this change) meets a NEWER account copy: the account is shown, nothing is uploaded, and what the device held is kept aside
+    const before = acct.saves.length;
+    localStorage.setItem(keyOf('C'), JSON.stringify({ q: 'old device text', only_here: 'x', _savedAt: '2020-01-01T00:00:00.000Z' }));
+    const C = await open('C'); await C._ltSync.now();
+    if (text(C, 'q') !== 'laptop, later' || acct.saves.length !== before || acct.row.data.q !== 'laptop, later') throw new Error('an older device copy overrode a newer account copy');
+    if (!(localStorage.getItem('labsite.presync.' + ltScope() + lab + '#C') || '').includes('old device text')) throw new Error('the replaced device copy was not kept aside');
+    // …and one saved AFTER the account copy: its fields are written, and nothing the account has is removed
+    localStorage.setItem(keyOf('D'), JSON.stringify({ q: 'device was last', _savedAt: '2999-01-01T00:00:00.000Z' }));
+    const D = await open('D'); await D._ltSync.now();
+    if (acct.row.data.q !== 'device was last' || acct.row.data.n !== 'typed with no connection' || acct.row.data['tbl.r1c1'] !== '1.5' || text(D, 'n') !== 'typed with no connection') throw new Error('a newer old-format device copy removed fields from the account');
+    if (JSON.stringify(lastSave()) !== JSON.stringify({ set: ['q'], remove: [] })) throw new Error('a newer old-format device copy uploaded more than its differing field');
+    // Clear entries on another device: the open page follows
+    acct.row = null; await B._ltSync.now();
+    if (text(B, 'q') !== '' || text(B, 'tbl.r1c1') !== '' || B._ltSync.state().v !== null) throw new Error('a page did not follow Clear entries from another device');
+    await new Promise(res => setTimeout(res, 350));
+    if (Object.keys(ltCloudData(JSON.parse(localStorage.getItem(keyOf('B')) || '{}'))).length) throw new Error('the device copy kept fields after Clear entries elsewhere');
+  } finally {
+    for (const [k, b] of [...ltBindings]) if (k.includes(lab)) b.retire();
+    devs.forEach(h => h.remove());
+    try { Object.keys(localStorage).filter(k => k.includes(lab)).forEach(k => localStorage.removeItem(k)); } catch (e) { /* ignore */ }
+  }
 }
 function buEquivalenceCheck(text) {
   const a = buRenderSignature(text), b = buRenderSignature(builderSerialize(builderParse(text)));
