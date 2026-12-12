@@ -1720,6 +1720,10 @@ create table if not exists public.student_messages (
   seen_at    timestamptz                                                  -- when the student pressed the button; null = not yet
 );
 create index if not exists student_messages_user_idx on public.student_messages (user_id, created_at);
+-- The heading above a message and the word on its button are written with the message (owner, the same day: "I want to be
+-- able to change the heading and everything, not in site design, but while I write the message"). Empty = the site's default words.
+alter table public.student_messages add column if not exists title  text check (title  is null or char_length(title)  between 1 and 120);
+alter table public.student_messages add column if not exists button text check (button is null or char_length(button) between 1 and 40);
 
 -- New tables are not reachable through the Data API until granted (Supabase, since 2026-10-30). Row-level security
 -- below still decides who sees which rows.

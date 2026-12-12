@@ -1391,8 +1391,10 @@
   <div class="modal modal-narrow">
     <button class="modal-close" onclick="closeModal('note-admin-modal')">×</button>
     <h2 id="note-admin-title">Message</h2>
-    <p style="font-size:13px; color:var(--muted); margin-bottom:1.25rem; line-height:1.6;">The message pops up on this account's screen the next time the site is open there, and stays until they press the button under it. They cannot reply.</p>
+    <p style="font-size:13px; color:var(--muted); margin-bottom:1.25rem; line-height:1.6;">The message pops up on this account's screen the next time they open the site, or within about a minute if they are working on it now. It stays until they press the button under it. They cannot reply.</p>
+    <div class="form-row"><label>Heading</label><input type="text" id="note-admin-heading" maxlength="120" oninput="$('note-admin-status').textContent = ''"/></div>
     <div class="form-row"><label>Message</label><textarea id="note-admin-body" maxlength="2000" style="min-height:110px;" oninput="$('note-admin-status').textContent = ''"></textarea></div>
+    <div class="form-row"><label>Button under the message</label><input type="text" id="note-admin-button" maxlength="40" oninput="$('note-admin-status').textContent = ''"/></div>
     <div class="form-row"><label>About which lab (optional; its title shows above the message)</label><select id="note-admin-lab"></select></div>
     <div class="modal-actions" style="margin-top:1rem;">
       <button class="btn btn-accent" id="note-admin-send" onclick="noteSend()">Send</button>
@@ -1674,7 +1676,7 @@ const SITE_TEXT_GROUPS = [
   { label: 'Interactive labs', keys: ['entriesSaved', 'entriesClear', 'entriesClearConfirm', 'entriesClearFailed', 'entriesSaveFailed', 'photoSyncFailed', 'notesLabel', 'notesPlaceholder', 'answerPlaceholder', 'tableAddRow', 'tableShowNumbers', 'tableHideNumbers', 'photoAdd', 'photoChange', 'photoRemove', 'calloutSafety', 'calloutWarning', 'calloutInfo', 'calloutTip', 'calloutHint', 'figurePending', 'graphEmpty', 'graphFitLinear', 'graphFitExponential', 'graphFitReciprocal'] },
   { label: 'Report tab', keys: ['procedureTab', 'reportTab', 'reportPreview', 'reportStyleTitle', 'reportRequired', 'reportHint', 'reportWords', 'reportWordsAim', 'reportEmptyRequired', 'reportTableLabel', 'reportFigureLabel', 'reportMissingRef', 'reportNoPhotoYet'] },
   { label: 'Get help', keys: ['helpButton', 'helpIntro', 'helpLoginNudge', 'helpMessagePlaceholder', 'helpSend', 'helpSent', 'helpError', 'helpAutoReply', 'helpAutoLabel', 'helpYou', 'helpTeacher', 'helpResolvedNote', 'helpEmailFrom', 'helpEmailSubject'] },
-  { label: 'Messages to students (the pop-up)', keys: ['noteTitle', 'noteAbout', 'noteDismiss'] },
+  { label: 'Messages to students (what a new message starts with; each message has its own heading and button)', keys: ['noteTitle', 'noteAbout', 'noteDismiss'] },
   { label: 'Widgets (shared by every tool; each widget\'s own words are on its page in the Widgets tab)', keys: ['widgetStart', 'widgetStop', 'widgetLoading', 'widgetNoCamera', 'widgetFailed', 'widgetDenied', 'widgetUnavailable', 'widgetGetHelp', 'widgetNoTable', 'widgetSignIn'] },
   { label: 'Errors and fallbacks', keys: ['notFoundTitle', 'notFoundBody', 'notFoundHome', 'unavailableTitle', 'unavailableBody', 'fallbackBanner', 'errorBanner'] }
 ];
@@ -1700,7 +1702,7 @@ const TEXT_LABELS = {
   photoAdd: 'Add photo button', photoChange: 'Change photo button', photoRemove: 'Remove photo button',
   calloutSafety: 'Safety box label', calloutWarning: 'Caution box label', calloutInfo: 'Note box label', calloutTip: 'Tip box label', calloutHint: 'Hint box label', figurePending: 'Missing figure text', graphEmpty: 'Empty graph message',
   procedureTab: 'Procedure tab label', reportTab: 'Report tab label', reportPreview: 'Preview report button', reportStyleTitle: 'Style guide heading', reportRequired: 'Required badge', reportHint: 'Hint toggle', reportWords: 'Word count', reportWordsAim: 'Word range hint', reportEmptyRequired: 'Empty required question note', reportTableLabel: 'Table caption word', reportFigureLabel: 'Figure caption word', reportMissingRef: 'Missing table/graph message', reportNoPhotoYet: 'No photo yet message',
-  noteTitle: 'Message pop-up: heading', noteAbout: 'Message pop-up: lab line ({lab})', noteDismiss: 'Message pop-up: button',
+  noteTitle: 'Heading a new message starts with', noteAbout: 'Lab line above a message ({lab})', noteDismiss: 'Button word a new message starts with',
   helpButton: 'Get help button', helpIntro: 'Help panel intro', helpLoginNudge: 'Help: log-in nudge', helpMessagePlaceholder: 'Help: question placeholder', helpSend: 'Help: send button', helpSent: 'Help: sent confirmation', helpError: 'Help: send failed', helpAutoReply: 'Help: automatic first reply (site default)', helpAutoLabel: 'Help: label on the automatic reply', helpYou: 'Help: your name in the thread', helpTeacher: 'Help: teacher name in the thread', helpResolvedNote: 'Help: resolved note', helpEmailFrom: 'Help: email sender', helpEmailSubject: 'Help: email subject ({lab} = lab title)',
   widgetStart: 'Widget: Start button', widgetStop: 'Widget: Stop button', widgetLoading: 'Widget: starting message', widgetNoCamera: 'Widget: no-camera note', widgetFailed: 'Widget: could-not-start message', widgetDenied: 'Widget: camera-not-allowed message', widgetUnavailable: 'Widget: not-available message', widgetGetHelp: 'Widget: Get help button', widgetSignIn: 'Widget: sign-in note',
   socSend: 'Tutor: Send button', socEnd: 'Tutor: End session button', socAgain: 'Tutor: new session button', socStart: 'Tutor: Start session button', socLevelAsk: 'Tutor: opening question when a bank has no \\levelcheck of its own', socPlaceholder: 'Tutor: answer box placeholder', socProgress: 'Tutor: progress line ({topics} {total} {posed} {credited})', socAllDone: 'Tutor: every-topic-credited note', socThinking: 'Tutor: thinking note', socLimit: 'Tutor: weekly limit note', socSiteLimit: 'Tutor: site limit note', socError: 'Tutor: error note', socEnded: 'Tutor: session ended note', socDoneLine: 'Tutor: report completion line ({topics} {total} {posed} {credited} {done})', socNotDone: 'Tutor: report not-finished note', socNoSession: 'Tutor: report no-session note', socTranscriptTitle: 'Tutor: transcript heading', socSkip: 'Tutor: Skip button', socReportButton: 'Tutor: Report a problem button', socReportIntro: 'Tutor: report box intro', socReportPlaceholder: 'Tutor: report box placeholder', socReportSend: 'Tutor: send report button', socReportSent: 'Tutor: report sent confirmation', socReportError: 'Tutor: report failed note', socNoBank: 'Tutor: no-bank-chosen note',
@@ -2762,7 +2764,7 @@ async function renderLab(view) {
   const area = $('lab-content-area');
   let entry = null, cloud = null;
   const reviewing = isAdmin() && state.reviewing && state.reviewing.lab_id === lab.id ? state.reviewing : null;
-  try { [entry, cloud] = await Promise.all([getLabContent(lab), reviewing ? Promise.resolve({ data: reviewing.data, updated_at: reviewing.updated_at }) : ltFetchCloud(lab.id)]); }
+  try { [entry, cloud] = await Promise.all([getLabContent(lab), reviewing ? Promise.resolve({ data: reviewing.data, updated_at: reviewing.updated_at }) : ltFetchCloud(lab.id, LT_OPEN_TIMEOUT_MS)]); }
   catch (e) { console.warn('Lab content failed:', e.message || e); }
   if (state.route.view !== 'lab' || state.route.slug !== lab.slug) return; // navigated away meanwhile
 
@@ -4801,12 +4803,14 @@ async function moveFinishPending() {
    MESSAGES TO STUDENTS (owner, 2026-12-12: "write a message to students through the site. The message should appear
    as a pop up on their screen"). Table student_messages (supabase/student-messages-2026-12-12.sql): an admin writes
    to ONE account; that account's page asks for its unseen messages when it opens, on sign-in, on coming back to the
-   tab, on moving between pages (at most once a minute) and every five minutes while it stays open, and shows them one
-   at a time. Only the button under a message marks it seen (message_seen); Escape or a click outside closes the
+   tab, on moving between pages and every minute while it stays open (never more often than every 20 seconds), and
+   shows them one at a time. The heading and the button's word belong to each message (owner, the same day: "I want to
+   be able to change the heading and everything, not in site design, but while I write the message"); the Site text
+   words are only what a new message starts with, and what an old message without its own falls back to. Only the button under a message marks it seen (message_seen); Escape or a click outside closes the
    pop-up and it comes back at the next look. Nothing is asked for a visitor without an account, and nothing pops up
    over a running camera tool (it would cover a recording); it waits for the next look.
    ============================================================ */
-const NOTE_EVERY_MS = 5 * 60 * 1000, NOTE_GAP_MS = 60 * 1000;
+const NOTE_EVERY_MS = 60 * 1000, NOTE_GAP_MS = 20 * 1000;   // a look every minute while the page is open (owner: "the next time they open the site or as they're working")
 const noteSt = { at: 0, busy: false, queue: [], current: null, preview: false, done: new Set(), admin: null };
 function noteBlocked() { for (const w of ltLiveWidgets) if (w.pausable) return true; return false; }
 function noteErr(error) { const m = (error && error.message) || String(error || ''); return /student_messages|PGRST205|42P01/.test(m + ' ' + ((error && error.code) || '')) && /find|exist|schema/i.test(m) ? 'Messages are not set up in the database yet.' : m; }
@@ -4817,7 +4821,7 @@ async function noteCheck(force) {
   const uid = state.session.user.id;
   try {
     // "own rows" is spelled out because an admin's policy would otherwise hand back everyone's
-    const { data, error } = await withTimeout(sb.from('student_messages').select('id, lab_id, body, created_at').eq('user_id', uid).is('seen_at', null).order('created_at').limit(20), CONFIG.FETCH_TIMEOUT_MS, 'messages');
+    const { data, error } = await withTimeout(sb.from('student_messages').select('id, lab_id, title, body, button, created_at').eq('user_id', uid).is('seen_at', null).order('created_at').limit(20), CONFIG.FETCH_TIMEOUT_MS, 'messages');
     if (error || !state.session || state.session.user.id !== uid) return;
     noteSt.queue = (data || []).filter(m => !noteSt.done.has(m.id));
     noteShow();
@@ -4825,11 +4829,11 @@ async function noteCheck(force) {
   finally { noteSt.busy = false; }
 }
 function noteFill(m) {
-  $('note-title').textContent = getText('noteTitle');
+  $('note-title').textContent = m.title || getText('noteTitle');
   const lab = m.lab_id ? state.labs.find(l => l.id === m.lab_id) : null;   // a lab this account cannot see is simply not named
   $('note-about').textContent = lab ? fmt('noteAbout', { lab: lab.title }) : ''; $('note-about').hidden = !lab;
   $('note-body').textContent = m.body;
-  $('note-ok').textContent = getText('noteDismiss');
+  $('note-ok').textContent = m.button || getText('noteDismiss');
 }
 function noteShow() {
   const bd = $('note-modal');
@@ -4857,6 +4861,7 @@ async function openNoteModal(userId, labId) {
   if (!name && state.reviewing && state.reviewing.user_id === userId) name = state.reviewing.name || '';
   const a = noteSt.admin = { userId, name };
   $('note-admin-title').textContent = name ? 'Message to ' + name : 'Message';
+  $('note-admin-heading').value = getText('noteTitle'); $('note-admin-button').value = getText('noteDismiss');
   $('note-admin-body').value = ''; $('note-admin-status').textContent = ''; $('note-admin-send').disabled = false;
   const labs = state.labs.slice().sort((x, y) => String(x.title).localeCompare(String(y.title), undefined, { numeric: true }));
   $('note-admin-lab').innerHTML = '<option value="">No particular lab</option>' + labs.map(l => `<option value="${escapeHTML(l.id)}" ${l.id === labId ? 'selected' : ''}>${escapeHTML(l.title)}</option>`).join('');
@@ -4866,19 +4871,19 @@ async function openNoteModal(userId, labId) {
 }
 async function noteAdminList() {
   const a = noteSt.admin, box = $('note-admin-list'); if (!a) return;
-  const { data, error } = await sb.from('student_messages').select('id, lab_id, body, created_at, seen_at').eq('user_id', a.userId).order('created_at', { ascending: false }).limit(50);
+  const { data, error } = await sb.from('student_messages').select('id, lab_id, title, body, button, created_at, seen_at').eq('user_id', a.userId).order('created_at', { ascending: false }).limit(50);
   if (noteSt.admin !== a) return;
   if (error) { box.innerHTML = `<div class="lt-error">${escapeHTML(noteErr(error))}</div>`; return; }
   box.innerHTML = (data || []).length ? '<p class="text-group-label">Sent to this account</p>' + data.map(m => `<div style="border-top:0.5px solid var(--rule); padding:0.7rem 0;">
-      <div style="white-space:pre-wrap; overflow-wrap:anywhere; font-size:14px; line-height:1.6;">${escapeHTML(m.body)}</div>
-      <div style="display:flex; gap:0.75rem; align-items:center; margin-top:0.4rem;"><span style="flex:1; font-size:12px; color:var(--muted);">${escapeHTML(formatDate(m.created_at))}${m.lab_id ? ' · ' + escapeHTML(labTitle(m.lab_id)) : ''} · ${m.seen_at ? 'seen ' + escapeHTML(formatDate(m.seen_at)) : 'not seen yet'}</span><button type="button" class="btn-small" onclick="noteDelete(${Number(m.id)})">Delete</button></div>
+      ${m.title ? `<div style="font-size:14px; font-weight:500; margin-bottom:0.2rem;">${escapeHTML(m.title)}</div>` : ''}<div style="white-space:pre-wrap; overflow-wrap:anywhere; font-size:14px; line-height:1.6;">${escapeHTML(m.body)}</div>
+      <div style="display:flex; gap:0.75rem; align-items:center; margin-top:0.4rem;"><span style="flex:1; font-size:12px; color:var(--muted);">${escapeHTML(formatDate(m.created_at))}${m.lab_id ? ' · ' + escapeHTML(labTitle(m.lab_id)) : ''} · ${m.seen_at ? 'seen ' + escapeHTML(formatDate(m.seen_at)) : 'not seen yet'}${m.button ? ' · button: ' + escapeHTML(m.button) : ''}</span><button type="button" class="btn-small" onclick="noteDelete(${Number(m.id)})">Delete</button></div>
     </div>`).join('') : '';
 }
 async function noteSend() {
   const a = noteSt.admin, body = $('note-admin-body').value.trim(), st = $('note-admin-status'); if (!a) return;
   if (!body) { toast('Write a message first', true); return; }
   const btn = $('note-admin-send'); btn.disabled = true; st.textContent = '';
-  const { error } = await sb.from('student_messages').insert({ user_id: a.userId, lab_id: $('note-admin-lab').value || null, body });
+  const { error } = await sb.from('student_messages').insert({ user_id: a.userId, lab_id: $('note-admin-lab').value || null, title: $('note-admin-heading').value.trim() || null, body, button: $('note-admin-button').value.trim() || null });
   if (noteSt.admin !== a) return;
   btn.disabled = false;
   if (error) { toast('Could not send: ' + noteErr(error), true); return; }
@@ -4894,7 +4899,7 @@ async function noteDelete(id) {
 function notePreview() {   // shows the admin the pop-up exactly as the account will get it; nothing is sent
   const body = $('note-admin-body').value.trim(); if (!body) { toast('Write a message first', true); return; }
   noteSt.current = null; noteSt.preview = true;
-  noteFill({ body, lab_id: $('note-admin-lab').value || null }); openModal('note-modal');
+  noteFill({ body, lab_id: $('note-admin-lab').value || null, title: $('note-admin-heading').value.trim(), button: $('note-admin-button').value.trim() }); openModal('note-modal');
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) noteCheck(); });
 window.addEventListener('hashchange', () => noteCheck());
@@ -5879,13 +5884,26 @@ async function fileToDataUrl(file, maxEdge = 1400, quality = 0.8) {
   return c.toDataURL('image/jpeg', quality);
 }
 
-async function ltFetchCloud(labId) {
+// Every request about the account's saved entries has a time limit (owner, 2026-12-12). Without one, a request that never
+// answered (a laptop that slept mid-request, the sign-in library waiting on a refresh) held up every later upload from that
+// page for as long as it stayed open, because uploads go one at a time, while the page went on saying "Saved" for the device
+// copy. Now the wait ends, the request is cancelled so it cannot arrive late and write over newer work, and the caller treats
+// it as "could not ask": unsent fields stay marked unsent and go out at the next look (every 20 seconds).
+const LT_SYNC_TIMEOUT_MS = 20000;   // a save, a version check, the account's copy while the page is open
+const LT_OPEN_TIMEOUT_MS = 10000;   // the account's copy when a lab opens: after this the lab opens from the device copy and asks again
+function ltCloudAsk(build, ms) {   // build(signal) → the request
+  const ac = new AbortController(); let t;
+  const limit = new Promise((_, rej) => { t = setTimeout(() => { try { ac.abort(); } catch (e) { /* ignore */ } rej(new Error('no answer in ' + Math.round(ms / 1000) + ' s')); }, ms); });
+  return Promise.race([Promise.resolve().then(() => build(ac.signal)), limit]).finally(() => clearTimeout(t));
+}
+async function ltFetchCloud(labId, ms = ltCloud.timeout) {
   if (!sb || !hasAccount() || state.source !== 'live') return null;
+  const uid = state.session.user.id;
   try {
-    const { data, error } = await sb.from('lab_entries').select('data, updated_at, version').eq('lab_id', labId).eq('user_id', state.session.user.id).maybeSingle();
+    const { data, error } = await ltCloudAsk(sig => sb.from('lab_entries').select('data, updated_at, version').eq('lab_id', labId).eq('user_id', uid).abortSignal(sig).maybeSingle(), ms);
     if (error) return null;            // unknown state: nothing is decided on it
     return data || { none: true };     // the account has no copy yet
-  } catch (e) { return null; }
+  } catch (e) { return null; }         // no answer in time counts as unknown too, never as "no copy"
 }
 /* ---------- Entry sync (2026-12-06): a save sends only the fields that changed, and an open page looks for news ----------
    Before this, every save uploaded the device's WHOLE copy of a lab and the newer whole copy won (by device clock). A page left
@@ -5905,17 +5923,19 @@ const LT_SYNC_EVERY_MS = 20000;
 function ltCloudData(entries) { const d = { ...(entries || {}) }; for (const k of LT_LOCAL_ONLY) delete d[k]; return d; }
 function ltSameValue(a, b) { return a === b || (a != null && b != null && typeof a === 'object' && typeof b === 'object' && JSON.stringify(a) === JSON.stringify(b)); }
 const ltCloud = {
+  timeout: LT_SYNC_TIMEOUT_MS,
   ready(uid) { return !!sb && !!uid && state.source === 'live' && !!state.session && state.session.user.id === uid; },   // still the account this page was opened by
   fetch(labId) { return ltFetchCloud(labId); },
   async version(labId) {   // → number, null (no saved copy), or undefined (could not ask)
     try {
-      const { data, error } = await sb.from('lab_entries').select('version').eq('lab_id', labId).eq('user_id', state.session.user.id).maybeSingle();
+      const uid = state.session.user.id;
+      const { data, error } = await ltCloudAsk(sig => sb.from('lab_entries').select('version').eq('lab_id', labId).eq('user_id', uid).abortSignal(sig).maybeSingle(), ltCloud.timeout);
       return error ? undefined : (data ? data.version : null);
     } catch (e) { return undefined; }
   },
   async save(labId, set, remove) {   // → { prev, version } or null (not saved: the changes stay marked unsent)
     try {
-      const { data, error } = await sb.rpc('save_entry_changes', { p_lab_id: labId, p_set: set, p_remove: remove });
+      const { data, error } = await ltCloudAsk(sig => sb.rpc('save_entry_changes', { p_lab_id: labId, p_set: set, p_remove: remove }).abortSignal(sig), ltCloud.timeout);
       if (error) { console.warn('cloud save failed:', error.message); return null; }
       return data || null;
     } catch (e) { console.warn('cloud save failed:', e && e.message); return null; }
@@ -10052,6 +10072,7 @@ async function entriesSyncSelfTest(r) {
     async version() { return acct.row ? acct.row.version : null; },
     async save(id, set, remove) {
       if (acct.fail) return null;
+      if (acct.hang) return ltCloudAsk(sig => new Promise(() => { sig.addEventListener('abort', () => { acct.cancelled = true; }); }), 80).catch(() => null);   // a request that never answers, under the same time limit ltCloud.save uses
       if ('_sync' in set || '_savedAt' in set) throw new Error('a device-only key was uploaded');
       acct.saves.push({ set: Object.keys(set), remove: remove.slice() });
       const prev = acct.row ? acct.row.version : null;
@@ -10123,6 +10144,17 @@ async function entriesSyncSelfTest(r) {
     if (text(A, 'n') !== 'typed with no connection') throw new Error('reopening showed the account copy over an unsent change');
     acct.fail = false; await A._ltSync.now();
     if (acct.row.data.n !== 'typed with no connection' || A._ltSync.state().dirty.length) throw new Error('the unsent change was not sent after the connection came back');
+    // a save that never answers (2026-12-12): the time limit ends the wait and cancels the request, the change stays unsent, and the next upload from the same page goes through
+    {
+      const t0 = Date.now(); acct.hang = true; acct.cancelled = false; type(A, 'n', 'typed while a save hangs'); await A._ltSync.now();
+      if (Date.now() - t0 > 5000) throw new Error('a save that never answered was waited for too long');
+      if (!acct.cancelled) throw new Error('a save that ran out of time was not cancelled');
+      if (!A._ltSync.state().dirty.includes('n') || acct.row.data.n !== 'typed with no connection') throw new Error('a save that never answered was treated as sent');
+      acct.hang = false; await A._ltSync.now();
+      if (acct.row.data.n !== 'typed while a save hangs' || A._ltSync.state().dirty.length) throw new Error('a save that never answered held up the upload after it');
+      type(A, 'n', 'typed with no connection'); await A._ltSync.now();   // back to what the cases below expect
+      if (acct.row.data.n !== 'typed with no connection') throw new Error('the upload after a hung save did not go through');
+    }
     // the same field on both devices: the last save wins, for that field only
     type(A, 'q', 'phone'); type(B, 'q', 'laptop, later'); type(B, 'f', '99'); await A._ltSync.now(); await B._ltSync.now(); await A._ltSync.now();
     if (acct.row.data.q !== 'laptop, later' || text(A, 'q') !== 'laptop, later' || text(A, 'f') !== '99' || text(A, 'n') !== 'typed with no connection') throw new Error('two devices on one field did not settle on the last save');

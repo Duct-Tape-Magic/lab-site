@@ -23,7 +23,7 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub', a, 'role', 'authenticated', 'app_metadata', json_build_object('role', 'admin'))::text, true);
   perform set_config('request.jwt.claim.sub', a::text, true);
   execute 'set local role authenticated';
-  insert into student_messages (user_id, lab_id, body) values (s1, 'l-9200000000001', 'made-up message one') returning id into m1;
+  insert into student_messages (user_id, lab_id, title, body, button) values (s1, 'l-9200000000001', 'made-up heading', 'made-up message one', 'made-up button') returning id into m1;
   insert into student_messages (user_id, body) values (s1, 'made-up message two') returning id into m2;
   insert into student_messages (user_id, body) values (s2, 'made-up message for the other student') returning id into m3;
   select count(*) into n from student_messages where id in (m1, m2, m3);
@@ -33,6 +33,10 @@ begin
   begin insert into student_messages (user_id, body) values (s1, ''); fails := fails || 'an empty message was accepted';
   exception when check_violation then null; end;
   begin insert into student_messages (user_id, body) values (s1, repeat('x', 2001)); fails := fails || 'a message over 2000 characters was accepted';
+  exception when check_violation then null; end;
+  begin insert into student_messages (user_id, title, body) values (s1, repeat('x', 121), 'x'); fails := fails || 'a heading over 120 characters was accepted';
+  exception when check_violation then null; end;
+  begin insert into student_messages (user_id, body, button) values (s1, 'x', repeat('x', 41)); fails := fails || 'a button word over 40 characters was accepted';
   exception when check_violation then null; end;
   execute 'reset role';
 
@@ -56,6 +60,9 @@ begin
   if n <> 2 then fails := fails || format('the student reads %s messages, expected their own 2', n); end if;
   select count(*) into n from student_messages where id = m3;
   if n <> 0 then fails := fails || 'the student reads another student''s message'; end if;
+  select title || '/' || button into t from student_messages where id = m1;
+  if t is distinct from 'made-up heading/made-up button' then fails := fails || 'the student does not read the message''s own heading and button'; end if;
+  update student_messages set title = 'changed by the student', button = 'changed' where id = m1;
   begin insert into student_messages (user_id, body) values (s2, 'from a student'); fails := fails || 'a student wrote a message to another student';
   exception when others then null; end;
   begin insert into student_messages (user_id, body) values (s1, 'from a student to themselves'); fails := fails || 'a student wrote a message to themselves';
@@ -67,6 +74,8 @@ begin
   execute 'reset role';
   select body into t from student_messages where id = m1;
   if t <> 'made-up message one' then fails := fails || 'the student changed the words of a message'; end if;
+  select title || '/' || button into t from student_messages where id = m1;
+  if t is distinct from 'made-up heading/made-up button' then fails := fails || 'the student changed the heading or the button of a message'; end if;
   select count(*) into n from student_messages where id = m2;
   if n <> 1 then fails := fails || 'the student deleted a message'; end if;
   select seen_at into ts from student_messages where id = m1;
