@@ -1386,6 +1386,24 @@
   </div>
 </div>
 
+<!-- A message to one account (an admin writes it; owner, 2026-12-12) -->
+<div class="modal-backdrop" id="note-admin-modal">
+  <div class="modal modal-narrow">
+    <button class="modal-close" onclick="closeModal('note-admin-modal')">×</button>
+    <h2 id="note-admin-title">Message</h2>
+    <p style="font-size:13px; color:var(--muted); margin-bottom:1.25rem; line-height:1.6;">The message pops up on this account's screen the next time the site is open there, and stays until they press the button under it. They cannot reply.</p>
+    <div class="form-row"><label>Message</label><textarea id="note-admin-body" maxlength="2000" style="min-height:110px;" oninput="$('note-admin-status').textContent = ''"></textarea></div>
+    <div class="form-row"><label>About which lab (optional; its title shows above the message)</label><select id="note-admin-lab"></select></div>
+    <div class="modal-actions" style="margin-top:1rem;">
+      <button class="btn btn-accent" id="note-admin-send" onclick="noteSend()">Send</button>
+      <button class="btn" onclick="notePreview()">Preview</button>
+      <button class="btn" onclick="closeModal('note-admin-modal')">Close</button>
+      <span class="soc-ok" id="note-admin-status"></span>
+    </div>
+    <div id="note-admin-list" style="margin-top:2rem;"></div>
+  </div>
+</div>
+
 <!-- LaTeX -->
 <div class="modal-backdrop" id="latex-modal">
   <div class="modal modal-narrow">
@@ -1411,6 +1429,16 @@
       <button class="btn btn-accent" onclick="insertYoutube()">Insert</button>
       <button class="btn" onclick="closeModal('youtube-modal')">Cancel</button>
     </div>
+  </div>
+</div>
+
+<!-- A message from an admin, shown to the account it was written for (owner, 2026-12-12) -->
+<div class="modal-backdrop" id="note-modal">
+  <div class="modal modal-narrow" id="note-box" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="note-title" style="outline:none;">
+    <h2 id="note-title" style="margin-bottom:1rem;"></h2>
+    <p id="note-about" style="font-size:13px; color:var(--muted); margin-bottom:1rem;" hidden></p>
+    <div id="note-body" style="white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.7;"></div>
+    <div class="modal-actions"><button class="btn btn-accent" id="note-ok" onclick="noteDismiss()"></button></div>
   </div>
 </div>
 
@@ -1510,7 +1538,7 @@ const DEFAULTS = {
   seatManaged: 'This account was created by your teacher with an access code. It has no name and no email address. You can delete it below at any time.',
   privacyLink: 'Privacy',
   privacyTitle: 'Privacy',
-  privacyBody: '<p>This site publishes lab procedures. You can use it without an account, but many labs need a class code.</p><p><strong>What is stored.</strong> With Google sign-in: your name and email. With a class code: a seat number, plus a label if your teacher adds one, and no name or email. For both: your lab entries and photos, Get help messages, Socratic 1 conversations, your color theme, and a record of your visits while signed in (pages opened, device type). Entries are stored so your work is safer than in your browser alone.</p><p><strong>Who sees it.</strong> You and the site administrators. Nothing is sold and no advertising is shown. Three services handle data for the site: Supabase hosts the database, Resend emails Get help messages to the administrators, and Google Fonts supplies the fonts.</p><p><strong>Socratic 1</strong> (in beta; not yet available to Chem 10 accounts) is an AI chemistry review tool. Its replies come from an AI model made by Anthropic, so the server of this site sends Anthropic the text of each conversation. Nothing else is sent: no name, email, class code, seat or class. Do not type personal details into Socratic 1.</p><p><strong>Deleting your data.</strong> While signed in, click the greeting at the top of the page and choose Delete my account. This permanently removes everything listed above except the visit record, which is no longer linked to you. A class code stops working. Backups are deleted after 30 days.</p>',
+  privacyBody: '<p>This site publishes lab procedures. You can use it without an account, but many labs need a class code.</p><p><strong>What is stored.</strong> With Google sign-in: your name and email. With a class code: a seat number, plus a label if your teacher adds one, and no name or email. For both: your lab entries and photos, Get help messages, messages an administrator sends you through the site, Socratic 1 conversations, your color theme, and a record of your visits while signed in (pages opened, device type). Entries are stored so your work is safer than in your browser alone.</p><p><strong>Who sees it.</strong> You and the site administrators. Nothing is sold and no advertising is shown. Three services handle data for the site: Supabase hosts the database, Resend emails Get help messages to the administrators, and Google Fonts supplies the fonts.</p><p><strong>Socratic 1</strong> (in beta; not yet available to Chem 10 accounts) is an AI chemistry review tool. Its replies come from an AI model made by Anthropic, so the server of this site sends Anthropic the text of each conversation. Nothing else is sent: no name, email, class code, seat or class. Do not type personal details into Socratic 1.</p><p><strong>Deleting your data.</strong> While signed in, click the greeting at the top of the page and choose Delete my account. This permanently removes everything listed above except the visit record, which is no longer linked to you. A class code stops working. Backups are deleted after 30 days.</p>',
   notFoundTitle: 'Page not found',
   notFoundBody: 'That link does not go anywhere. It may have been moved or unpublished.',
   notFoundHome: 'Go to the home page',
@@ -1573,6 +1601,9 @@ const DEFAULTS = {
   helpAutoLabel: 'Automatic message',
   helpYou: 'You',
   helpTeacher: 'Teacher',
+  noteTitle: 'A message for you',
+  noteAbout: 'About {lab}',
+  noteDismiss: 'Got it',
   helpResolvedNote: 'This question was marked as answered. You can still write back.',
   helpEmailFrom: 'OHS Chem Labs <help@ohschemlabs.com>',
   helpEmailSubject: 'Help request: {lab}',
@@ -1643,6 +1674,7 @@ const SITE_TEXT_GROUPS = [
   { label: 'Interactive labs', keys: ['entriesSaved', 'entriesClear', 'entriesClearConfirm', 'entriesClearFailed', 'entriesSaveFailed', 'photoSyncFailed', 'notesLabel', 'notesPlaceholder', 'answerPlaceholder', 'tableAddRow', 'tableShowNumbers', 'tableHideNumbers', 'photoAdd', 'photoChange', 'photoRemove', 'calloutSafety', 'calloutWarning', 'calloutInfo', 'calloutTip', 'calloutHint', 'figurePending', 'graphEmpty', 'graphFitLinear', 'graphFitExponential', 'graphFitReciprocal'] },
   { label: 'Report tab', keys: ['procedureTab', 'reportTab', 'reportPreview', 'reportStyleTitle', 'reportRequired', 'reportHint', 'reportWords', 'reportWordsAim', 'reportEmptyRequired', 'reportTableLabel', 'reportFigureLabel', 'reportMissingRef', 'reportNoPhotoYet'] },
   { label: 'Get help', keys: ['helpButton', 'helpIntro', 'helpLoginNudge', 'helpMessagePlaceholder', 'helpSend', 'helpSent', 'helpError', 'helpAutoReply', 'helpAutoLabel', 'helpYou', 'helpTeacher', 'helpResolvedNote', 'helpEmailFrom', 'helpEmailSubject'] },
+  { label: 'Messages to students (the pop-up)', keys: ['noteTitle', 'noteAbout', 'noteDismiss'] },
   { label: 'Widgets (shared by every tool; each widget\'s own words are on its page in the Widgets tab)', keys: ['widgetStart', 'widgetStop', 'widgetLoading', 'widgetNoCamera', 'widgetFailed', 'widgetDenied', 'widgetUnavailable', 'widgetGetHelp', 'widgetNoTable', 'widgetSignIn'] },
   { label: 'Errors and fallbacks', keys: ['notFoundTitle', 'notFoundBody', 'notFoundHome', 'unavailableTitle', 'unavailableBody', 'fallbackBanner', 'errorBanner'] }
 ];
@@ -1668,6 +1700,7 @@ const TEXT_LABELS = {
   photoAdd: 'Add photo button', photoChange: 'Change photo button', photoRemove: 'Remove photo button',
   calloutSafety: 'Safety box label', calloutWarning: 'Caution box label', calloutInfo: 'Note box label', calloutTip: 'Tip box label', calloutHint: 'Hint box label', figurePending: 'Missing figure text', graphEmpty: 'Empty graph message',
   procedureTab: 'Procedure tab label', reportTab: 'Report tab label', reportPreview: 'Preview report button', reportStyleTitle: 'Style guide heading', reportRequired: 'Required badge', reportHint: 'Hint toggle', reportWords: 'Word count', reportWordsAim: 'Word range hint', reportEmptyRequired: 'Empty required question note', reportTableLabel: 'Table caption word', reportFigureLabel: 'Figure caption word', reportMissingRef: 'Missing table/graph message', reportNoPhotoYet: 'No photo yet message',
+  noteTitle: 'Message pop-up: heading', noteAbout: 'Message pop-up: lab line ({lab})', noteDismiss: 'Message pop-up: button',
   helpButton: 'Get help button', helpIntro: 'Help panel intro', helpLoginNudge: 'Help: log-in nudge', helpMessagePlaceholder: 'Help: question placeholder', helpSend: 'Help: send button', helpSent: 'Help: sent confirmation', helpError: 'Help: send failed', helpAutoReply: 'Help: automatic first reply (site default)', helpAutoLabel: 'Help: label on the automatic reply', helpYou: 'Help: your name in the thread', helpTeacher: 'Help: teacher name in the thread', helpResolvedNote: 'Help: resolved note', helpEmailFrom: 'Help: email sender', helpEmailSubject: 'Help: email subject ({lab} = lab title)',
   widgetStart: 'Widget: Start button', widgetStop: 'Widget: Stop button', widgetLoading: 'Widget: starting message', widgetNoCamera: 'Widget: no-camera note', widgetFailed: 'Widget: could-not-start message', widgetDenied: 'Widget: camera-not-allowed message', widgetUnavailable: 'Widget: not-available message', widgetGetHelp: 'Widget: Get help button', widgetSignIn: 'Widget: sign-in note',
   socSend: 'Tutor: Send button', socEnd: 'Tutor: End session button', socAgain: 'Tutor: new session button', socStart: 'Tutor: Start session button', socLevelAsk: 'Tutor: opening question when a bank has no \\levelcheck of its own', socPlaceholder: 'Tutor: answer box placeholder', socProgress: 'Tutor: progress line ({topics} {total} {posed} {credited})', socAllDone: 'Tutor: every-topic-credited note', socThinking: 'Tutor: thinking note', socLimit: 'Tutor: weekly limit note', socSiteLimit: 'Tutor: site limit note', socError: 'Tutor: error note', socEnded: 'Tutor: session ended note', socDoneLine: 'Tutor: report completion line ({topics} {total} {posed} {credited} {done})', socNotDone: 'Tutor: report not-finished note', socNoSession: 'Tutor: report no-session note', socTranscriptTitle: 'Tutor: transcript heading', socSkip: 'Tutor: Skip button', socReportButton: 'Tutor: Report a problem button', socReportIntro: 'Tutor: report box intro', socReportPlaceholder: 'Tutor: report box placeholder', socReportSend: 'Tutor: send report button', socReportSent: 'Tutor: report sent confirmation', socReportError: 'Tutor: report failed note', socNoBank: 'Tutor: no-bank-chosen note',
@@ -2743,7 +2776,7 @@ async function renderLab(view) {
     return;
   }
   renderLabContent(area, lab, entry, cloud, !!reviewing);
-  if (reviewing) area.insertAdjacentHTML('afterbegin', `<div class="review-banner"><span style="flex:1;">Viewing <strong>${escapeHTML(reviewing.name)}</strong>'s entries (read-only), last saved ${escapeHTML(formatDate(reviewing.updated_at))}.</span><button type="button" class="btn-small" onclick="exitReview()">Exit</button></div>`);
+  if (reviewing) area.insertAdjacentHTML('afterbegin', `<div class="review-banner"><span style="flex:1;">Viewing <strong>${escapeHTML(reviewing.name)}</strong>'s entries (read-only), last saved ${escapeHTML(formatDate(reviewing.updated_at))}.</span><button type="button" class="btn-small" onclick="openNoteModal('${jsAttr(reviewing.user_id)}', '${jsAttr(lab.id)}')">Message…</button><button type="button" class="btn-small" onclick="exitReview()">Exit</button></div>`);
   logEvent('view', { lab_id: lab.id, folder_id: lab.folder_id, path: location.hash });
 }
 
@@ -4267,7 +4300,7 @@ async function renderUsers(reload) {
     const es = byUser[s.user_id] || []; const last = es.length ? es.map(e => e.updated_at).sort().pop() : null;
     return `<tr class="stats-row" data-anc="${anc}" onclick="showStudentLabs('${s.user_id}')"><td style="${pad(d)}">${escapeHTML(s.full_name || '')}</td><td style="white-space:nowrap;">${escapeHTML(s.email || '')}</td><td>${escapeHTML(formatDate(s.created_at))}</td><td>${es.length}</td><td>${last ? escapeHTML(formatDate(last)) : '—'}</td><td>${folderSelect('user', s.user_id, acct.userFolder.get(s.user_id))}</td></tr>
       <tr id="studentlabs-${s.user_id}" data-anc="${anc}" hidden><td colspan="6" style="${pad(d + 1)}">${es.length ? es.map(e => `<div style="display:flex; gap:0.75rem; align-items:center; padding:0.3rem 0;"><span style="flex:1;">${escapeHTML(labTitle(e.lab_id))}</span><span class="hint" style="margin:0;">${escapeHTML(formatDate(e.updated_at))}</span><button type="button" class="btn-small" onclick="event.stopPropagation(); reviewEntries('${s.user_id}', '${e.lab_id}')">View entries</button></div>`).join('') : '<span class="hint">No saved entries yet.</span>'}
-        <div style="margin-top:0.5rem;"><button type="button" class="btn-small" onclick="event.stopPropagation(); makeAdminFromRow('${jsAttr(s.email || '')}')">Make admin</button></div></td></tr>`;
+        <div style="margin-top:0.5rem; display:flex; gap:0.5rem;"><button type="button" class="btn-small" onclick="event.stopPropagation(); openNoteModal('${s.user_id}')">Message…</button><button type="button" class="btn-small" onclick="event.stopPropagation(); makeAdminFromRow('${jsAttr(s.email || '')}')">Make admin</button></div></td></tr>`;
   };
   const classBlock = (c, anc, d) => {
     const key = 'c:' + c.id, n = seatsOf(c.id).length, inner = (anc + ' ' + key).trim();
@@ -4339,7 +4372,7 @@ async function openClass(id) {
         <td><input type="text" class="cls-nick" value="${escapeHTML(s.nickname || '')}" placeholder="—" onchange="${use}saveNickname('${s.user_id}', this.value)"/></td>
         <td>${s.last_sign_in_at ? escapeHTML(formatDate(s.last_sign_in_at)) : '<span class="hint" style="margin:0;">never</span>'}</td>
         <td>${s.entries ? `<button type="button" class="btn-small" onclick="${use}showSeatLabs('${s.user_id}')">${s.entries}</button>` : '0'}</td>
-        <td style="white-space:nowrap;"><button type="button" class="btn-small" onclick="${use}regenerateSeat('${s.user_id}', ${s.seat_no})" title="Give this seat a new access code (the old one stops working; entries are kept)">New code</button> <button type="button" class="btn-small" style="color:var(--danger);" onclick="${use}deleteSeatConfirm('${s.user_id}', ${s.seat_no})">Remove</button></td>
+        <td style="white-space:nowrap;"><button type="button" class="btn-small" onclick="openNoteModal('${s.user_id}')" title="Write a message that pops up on this seat's screen">Message…</button> <button type="button" class="btn-small" onclick="${use}regenerateSeat('${s.user_id}', ${s.seat_no})" title="Give this seat a new access code (the old one stops working; entries are kept)">New code</button> <button type="button" class="btn-small" style="color:var(--danger);" onclick="${use}deleteSeatConfirm('${s.user_id}', ${s.seat_no})">Remove</button></td>
       </tr><tr id="seatlabs-${s.user_id}" hidden><td colspan="6"><span class="hint">Loading…</span></td></tr>`).join('')}
     </tbody></table></div>
     <p class="hint" style="margin:0.75rem 0 0.5rem;">"New code" is the fix for a lost or shared code. "Remove" deletes the seat and its entries. Closing the class keeps everything but stops logins, which is the right choice at the end of a term.</p>`;
@@ -4537,7 +4570,7 @@ async function renderStatsResults(req) {
   if (!statsCache.adminIds) { statsCache.adminIds = new Set(); try { (await rpc('list_admins')).forEach(a => statsCache.adminIds.add(a.user_id)); } catch (e) { /* admins then list with the other accounts */ } }
   const adminIds = statsCache.adminIds, nAdmin = rows.filter(e => adminIds.has(e.user_id)).length, nStud = rows.length - nAdmin;   // an admin's own entries sync too (2026-11-23)
   if (req !== undefined && req !== statsReq) return;
-  const rowHTML = e => { const s = byUser[e.user_id] || {}; return `<tr><td>${escapeHTML(s.full_name || (s.user_id ? '' : 'Account not in the list'))}</td><td>${escapeHTML(s.email || '')}</td><td>${escapeHTML(formatDate(e.updated_at))}</td><td><button type="button" class="btn-small" onclick="reviewEntries('${e.user_id}', '${current}')">View entries</button></td></tr>`; };
+  const rowHTML = e => { const s = byUser[e.user_id] || {}; return `<tr><td>${escapeHTML(s.full_name || (s.user_id ? '' : 'Account not in the list'))}</td><td>${escapeHTML(s.email || '')}</td><td>${escapeHTML(formatDate(e.updated_at))}</td><td style="white-space:nowrap;"><button type="button" class="btn-small" onclick="reviewEntries('${e.user_id}', '${current}')">View entries</button> <button type="button" class="btn-small" onclick="openNoteModal('${e.user_id}', '${current}')">Message…</button></td></tr>`; };
   let tbody;
   {   // grouped the way the accounts are filed: folder path, then class; within a class by seat number, otherwise by name
     const className = Object.fromEntries((classes || []).map(c => [c.id, c.name]));
@@ -4764,6 +4797,109 @@ async function moveFinishPending() {
 /* ============================================================
    MODALS
    ============================================================ */
+/* ============================================================
+   MESSAGES TO STUDENTS (owner, 2026-12-12: "write a message to students through the site. The message should appear
+   as a pop up on their screen"). Table student_messages (supabase/student-messages-2026-12-12.sql): an admin writes
+   to ONE account; that account's page asks for its unseen messages when it opens, on sign-in, on coming back to the
+   tab, on moving between pages (at most once a minute) and every five minutes while it stays open, and shows them one
+   at a time. Only the button under a message marks it seen (message_seen); Escape or a click outside closes the
+   pop-up and it comes back at the next look. Nothing is asked for a visitor without an account, and nothing pops up
+   over a running camera tool (it would cover a recording); it waits for the next look.
+   ============================================================ */
+const NOTE_EVERY_MS = 5 * 60 * 1000, NOTE_GAP_MS = 60 * 1000;
+const noteSt = { at: 0, busy: false, queue: [], current: null, preview: false, done: new Set(), admin: null };
+function noteBlocked() { for (const w of ltLiveWidgets) if (w.pausable) return true; return false; }
+function noteErr(error) { const m = (error && error.message) || String(error || ''); return /student_messages|PGRST205|42P01/.test(m + ' ' + ((error && error.code) || '')) && /find|exist|schema/i.test(m) ? 'Messages are not set up in the database yet.' : m; }
+async function noteCheck(force) {
+  if (!sb || !hasAccount() || state.source !== 'live' || document.hidden || noteSt.busy) return;
+  const now = Date.now(); if (!force && now - noteSt.at < NOTE_GAP_MS) return;
+  noteSt.at = now; noteSt.busy = true;
+  const uid = state.session.user.id;
+  try {
+    // "own rows" is spelled out because an admin's policy would otherwise hand back everyone's
+    const { data, error } = await withTimeout(sb.from('student_messages').select('id, lab_id, body, created_at').eq('user_id', uid).is('seen_at', null).order('created_at').limit(20), CONFIG.FETCH_TIMEOUT_MS, 'messages');
+    if (error || !state.session || state.session.user.id !== uid) return;
+    noteSt.queue = (data || []).filter(m => !noteSt.done.has(m.id));
+    noteShow();
+  } catch (e) { /* a missed look costs nothing: the next one asks again */ }
+  finally { noteSt.busy = false; }
+}
+function noteFill(m) {
+  $('note-title').textContent = getText('noteTitle');
+  const lab = m.lab_id ? state.labs.find(l => l.id === m.lab_id) : null;   // a lab this account cannot see is simply not named
+  $('note-about').textContent = lab ? fmt('noteAbout', { lab: lab.title }) : ''; $('note-about').hidden = !lab;
+  $('note-body').textContent = m.body;
+  $('note-ok').textContent = getText('noteDismiss');
+}
+function noteShow() {
+  const bd = $('note-modal');
+  if (bd.classList.contains('open') && (noteSt.current || noteSt.preview)) return;   // one at a time
+  noteSt.current = null; noteSt.preview = false;
+  const m = noteSt.queue[0]; if (!m || noteBlocked()) return;
+  noteSt.current = m; noteFill(m); openModal('note-modal');
+  try { $('note-box').focus({ preventScroll: true }); } catch (e) { /* ignore */ }   // the box, not its button: a key pressed mid-sentence must not dismiss a message unread
+}
+function noteDismiss() {
+  const m = noteSt.current, wasPreview = noteSt.preview;
+  noteSt.current = null; noteSt.preview = false; $('note-modal').classList.remove('open');
+  if (wasPreview || !m) return;
+  noteSt.done.add(m.id); noteSt.queue = noteSt.queue.filter(x => x.id !== m.id);
+  rpc('message_seen', { p_id: m.id }).catch(e => console.warn('message not marked seen:', e.message || e));   // if this fails the message shows once more after a reload
+  noteShow();
+}
+function noteReset() { noteSt.queue = []; noteSt.current = null; noteSt.preview = false; noteSt.done.clear(); noteSt.at = 0; $('note-modal').classList.remove('open'); }   // signed out, or another account: the last one's message must not stay on screen
+
+// ----- the admin's side: one box per account, opened from the account's row or from the bar above its entries -----
+async function openNoteModal(userId, labId) {
+  if (!isAdmin() || !userId) return;
+  let name = '';
+  try { const { students } = await loadStudentsAndEntries(); const s = students.find(x => x.user_id === userId); name = s ? (s.full_name || s.email || '') : ''; } catch (e) { /* the box opens without the name */ }
+  if (!name && state.reviewing && state.reviewing.user_id === userId) name = state.reviewing.name || '';
+  const a = noteSt.admin = { userId, name };
+  $('note-admin-title').textContent = name ? 'Message to ' + name : 'Message';
+  $('note-admin-body').value = ''; $('note-admin-status').textContent = ''; $('note-admin-send').disabled = false;
+  const labs = state.labs.slice().sort((x, y) => String(x.title).localeCompare(String(y.title), undefined, { numeric: true }));
+  $('note-admin-lab').innerHTML = '<option value="">No particular lab</option>' + labs.map(l => `<option value="${escapeHTML(l.id)}" ${l.id === labId ? 'selected' : ''}>${escapeHTML(l.title)}</option>`).join('');
+  $('note-admin-list').innerHTML = '';
+  openModal('note-admin-modal'); setTimeout(() => { if (noteSt.admin === a) $('note-admin-body').focus(); }, 50);
+  noteAdminList();
+}
+async function noteAdminList() {
+  const a = noteSt.admin, box = $('note-admin-list'); if (!a) return;
+  const { data, error } = await sb.from('student_messages').select('id, lab_id, body, created_at, seen_at').eq('user_id', a.userId).order('created_at', { ascending: false }).limit(50);
+  if (noteSt.admin !== a) return;
+  if (error) { box.innerHTML = `<div class="lt-error">${escapeHTML(noteErr(error))}</div>`; return; }
+  box.innerHTML = (data || []).length ? '<p class="text-group-label">Sent to this account</p>' + data.map(m => `<div style="border-top:0.5px solid var(--rule); padding:0.7rem 0;">
+      <div style="white-space:pre-wrap; overflow-wrap:anywhere; font-size:14px; line-height:1.6;">${escapeHTML(m.body)}</div>
+      <div style="display:flex; gap:0.75rem; align-items:center; margin-top:0.4rem;"><span style="flex:1; font-size:12px; color:var(--muted);">${escapeHTML(formatDate(m.created_at))}${m.lab_id ? ' · ' + escapeHTML(labTitle(m.lab_id)) : ''} · ${m.seen_at ? 'seen ' + escapeHTML(formatDate(m.seen_at)) : 'not seen yet'}</span><button type="button" class="btn-small" onclick="noteDelete(${Number(m.id)})">Delete</button></div>
+    </div>`).join('') : '';
+}
+async function noteSend() {
+  const a = noteSt.admin, body = $('note-admin-body').value.trim(), st = $('note-admin-status'); if (!a) return;
+  if (!body) { toast('Write a message first', true); return; }
+  const btn = $('note-admin-send'); btn.disabled = true; st.textContent = '';
+  const { error } = await sb.from('student_messages').insert({ user_id: a.userId, lab_id: $('note-admin-lab').value || null, body });
+  if (noteSt.admin !== a) return;
+  btn.disabled = false;
+  if (error) { toast('Could not send: ' + noteErr(error), true); return; }
+  $('note-admin-body').value = ''; st.textContent = 'Sent';
+  noteAdminList();
+}
+async function noteDelete(id) {
+  if (!confirm('Delete this message? If it has not been seen yet, it never will be.')) return;
+  const { error } = await sb.from('student_messages').delete().eq('id', id);
+  if (error) { toast('Could not delete: ' + noteErr(error), true); return; }
+  noteAdminList();
+}
+function notePreview() {   // shows the admin the pop-up exactly as the account will get it; nothing is sent
+  const body = $('note-admin-body').value.trim(); if (!body) { toast('Write a message first', true); return; }
+  noteSt.current = null; noteSt.preview = true;
+  noteFill({ body, lab_id: $('note-admin-lab').value || null }); openModal('note-modal');
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) noteCheck(); });
+window.addEventListener('hashchange', () => noteCheck());
+setInterval(() => noteCheck(), NOTE_EVERY_MS);
+
 function openModal(id) { const bd = $(id); bd.classList.add('open'); const m = bd.querySelector('.modal'); if (m) m.scrollTop = 0; bd.scrollTop = 0; }
 function closeModal(id) { $(id).classList.remove('open'); if (typeof ltStopWidgets === 'function') ltStopWidgets($(id)); }   // a widget running in a preview or demo stops with its modal
 document.querySelectorAll('.modal-backdrop').forEach(bd => bd.addEventListener('mousedown', e => { if (e.target === bd) bd.classList.remove('open'); }));
@@ -10039,6 +10175,7 @@ function buEquivalenceCheck(text) {
     render();
     startAdminIdleWatch();
     if (isAdmin()) helpAdminWatch();
+    noteCheck(true);
     if (sb) sb.auth.onAuthStateChange((event, session) => {
       // The library fires SIGNED_IN / TOKEN_REFRESHED whenever the tab regains focus; only react when the user actually changes.
       const prevUser = state.session?.user?.id || null, nextUser = session?.user?.id || null;
@@ -10048,6 +10185,7 @@ function buEquivalenceCheck(text) {
       Promise.all([loadMySeat(), loadEditRights()]).then(() => { renderChrome(); if (state.route.view === 'signin' || isEditor() || isRealAdmin()) render(); });   // the edit buttons (and an admin's Editors badges) appear once the answer is in
       if (!isRealAdmin()) reloadCatalogue();   // a student signed in (Google, or a code in another tab) or out: what they may see has changed. Admin login/logout reload on their own.
       if (nextUser) loadUserTheme();
+      noteReset(); if (nextUser) noteCheck(true);
       document.body.classList.toggle('admin-mode', isAdmin());
       document.body.classList.toggle('admin-preview', isRealAdmin() && !!state.adminPreview);
       closeModal('login-modal');
