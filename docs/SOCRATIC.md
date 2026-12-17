@@ -6,7 +6,7 @@ The prototype's bank, prompt and reminder are kept in `docs/socratic/` as format
 **Prompt precedence.** The tutor's guiding prompt and reminder live as defaults in `supabase/functions/socratic/index.ts`.
 The Widgets tab shows them in text boxes; saving the page stores whatever is in the boxes in `oral_settings`, and a stored
 text overrides the default from then on, so a later change to the default in code is not seen until the stored copy is
-cleared (empty the box and save) or edited to match. `settings` reports `defaults.system_prompt` / `defaults.reminder`
+cleared (empty the box and save) or edited to match. (That happened: from 2026-11-09 to 2026-12-17 the live site ran a stored copy of the 2026-11-09 default, saved along with another setting. It matched that version exactly and was cleared on 2026-12-17; the built-in prompt is in force again.) `settings` reports `defaults.system_prompt` / `defaults.reminder`
 true when the code default is in force. Prompt rules as of 2026-11-09 (evening): qualitative problems are credited when a reasonable teacher would accept the
 answer (the rubric is not a checklist; missing points are added by the tutor in a sentence); quantitative problems credit a
 correct number, and a wrong one is explained once, marked revealed, and followed by an easier or similar problem with more
@@ -52,6 +52,8 @@ as it runs low, the site-wide daily spend ceiling, and the problem banks (drop a
 Testers and class codes go ahead of Google accounts in line (`prio`). While Glimmer is offline a message is not saved and stays in the box. **Stop waiting** (`cancel`) puts the words back in the box; a failed reply does the same. `warm` makes the laptop read the bank while the student reads the opening.
 
 **What Glimmer is told** (`local.ts`): the prompt and reminder in force, with "quote the student" lines swapped for the owner's rule (the verdict first, then what to change, never open by repeating the student); the bank as questions only (a 50-problem bank is about 12,000 tokens instead of 40,000; the laptop reads about 150 a second); and, in the reminder, the full record of the problem in play.
+
+**Reply style, every model** (owner, 2026-12-17: "There's something very positive about telling the student whether they did it correctly or incorrectly immediately"). The built-in prompt and reminder say: the verdict first, then what to change, then one question; never open by repeating the student; never the same question twice.
 
 **The progress line.** Glimmer often leaves out the hidden state line. `resolveState` then recognises a newly posed problem by the first words of its question and, when a problem was open, asks Glimmer one question with a fixed choice of answers (credited, revealed, open) after the reply is already on the page. The line it works out is written into the stored `raw`, so the next model sees a normal transcript.
 
