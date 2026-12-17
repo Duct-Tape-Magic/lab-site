@@ -672,6 +672,7 @@
   .soc-input { display: flex; gap: 0.5rem; align-items: flex-end; }
   .soc-input textarea { flex: 1; min-height: 2.6em; max-height: 10em; resize: vertical; font: inherit; font-size: 0.95em; padding: 0.45rem 0.6rem; border: 0.5px solid var(--rule-strong); background: var(--bg); color: var(--ink); }
   .soc-foot { display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; }
+  .soc-model { font: inherit; font-size: 13px; padding: 0.3rem 0.4rem; border: 0.5px solid var(--rule-strong); background: var(--bg); color: var(--ink); max-width: 100%; }
   .soc-progress { font-size: 12px; color: var(--muted); margin-left: auto; }
   .soc-note { font-size: 13px; color: var(--muted); }
   .soc-warn { font-size: 13px; color: var(--danger); }
@@ -1639,6 +1640,15 @@ const DEFAULTS = {
   socReportSent: 'Report sent. Thank you.',
   socReportError: 'The report could not be sent. Try again in a moment.',
   socNoBank: 'No problem bank has been chosen for Socratic 1 here yet.',
+  socModel: 'Model',
+  socModelOffline: '{model} (offline)',
+  socOffline: 'Muse Glimmer is offline right now. Pick another model if you have one, or come back later.',
+  socOfflineWait: 'Muse Glimmer went offline. Your message is saved and will be answered when it is back, or press Stop waiting.',
+  socLoading: 'Starting Muse Glimmer…',
+  socReading: 'Muse Glimmer is reading the conversation ({n}%)…',
+  socQueued: 'Waiting for Muse Glimmer, {n} ahead of you…',
+  socCancel: 'Stop waiting',
+  socNotOpen: 'Socratic 1 is not open to this account yet.',
   widgetGetHelp: 'Get help',
   widgetRecord: 'Record',
   widgetRecorded: 'Data recorded',
@@ -1705,6 +1715,7 @@ const TEXT_LABELS = {
   noteTitle: 'Heading a new message starts with', noteAbout: 'Lab line above a message ({lab})', noteDismiss: 'Button word a new message starts with',
   helpButton: 'Get help button', helpIntro: 'Help panel intro', helpLoginNudge: 'Help: log-in nudge', helpMessagePlaceholder: 'Help: question placeholder', helpSend: 'Help: send button', helpSent: 'Help: sent confirmation', helpError: 'Help: send failed', helpAutoReply: 'Help: automatic first reply (site default)', helpAutoLabel: 'Help: label on the automatic reply', helpYou: 'Help: your name in the thread', helpTeacher: 'Help: teacher name in the thread', helpResolvedNote: 'Help: resolved note', helpEmailFrom: 'Help: email sender', helpEmailSubject: 'Help: email subject ({lab} = lab title)',
   widgetStart: 'Widget: Start button', widgetStop: 'Widget: Stop button', widgetLoading: 'Widget: starting message', widgetNoCamera: 'Widget: no-camera note', widgetFailed: 'Widget: could-not-start message', widgetDenied: 'Widget: camera-not-allowed message', widgetUnavailable: 'Widget: not-available message', widgetGetHelp: 'Widget: Get help button', widgetSignIn: 'Widget: sign-in note',
+  socModel: 'Socratic 1: model menu (read by screen readers)', socModelOffline: 'Socratic 1: model in the menu while its computer is off ({model})', socOffline: 'Socratic 1: the local model is off', socOfflineWait: 'Socratic 1: the local model went off while a message was waiting', socLoading: 'Socratic 1: the local model is starting', socReading: 'Socratic 1: the local model is reading ({n} = percent)', socQueued: 'Socratic 1: waiting in line for the local model ({n} ahead)', socCancel: 'Socratic 1: stop waiting button', socNotOpen: 'Socratic 1: not open to this account',
   socSend: 'Tutor: Send button', socEnd: 'Tutor: End session button', socAgain: 'Tutor: new session button', socStart: 'Tutor: Start session button', socLevelAsk: 'Tutor: opening question when a bank has no \\levelcheck of its own', socPlaceholder: 'Tutor: answer box placeholder', socProgress: 'Tutor: progress line ({topics} {total} {posed} {credited})', socAllDone: 'Tutor: every-topic-credited note', socThinking: 'Tutor: thinking note', socLimit: 'Tutor: weekly limit note', socSiteLimit: 'Tutor: site limit note', socError: 'Tutor: error note', socEnded: 'Tutor: session ended note', socDoneLine: 'Tutor: report completion line ({topics} {total} {posed} {credited} {done})', socNotDone: 'Tutor: report not-finished note', socNoSession: 'Tutor: report no-session note', socTranscriptTitle: 'Tutor: transcript heading', socSkip: 'Tutor: Skip button', socReportButton: 'Tutor: Report a problem button', socReportIntro: 'Tutor: report box intro', socReportPlaceholder: 'Tutor: report box placeholder', socReportSend: 'Tutor: send report button', socReportSent: 'Tutor: report sent confirmation', socReportError: 'Tutor: report failed note', socNoBank: 'Tutor: no-bank-chosen note',
   widgetRecord: 'Colorimeter: Record button', widgetRecorded: 'Colorimeter: data recorded text', widgetTableFull: 'Colorimeter: table full message', widgetNoTable: 'Colorimeter: no table message',
   widgetRefLabel: 'Colorimeter: reference square label', widgetMeasLabel: 'Colorimeter: sample square label', widgetRefBright: 'Colorimeter: reference-too-bright warning', widgetAutoStart: 'Colorimeter: start auto record button', widgetAutoStop: 'Colorimeter: stop auto record button',
@@ -5278,6 +5289,9 @@ async function renderSocraticAdmin() {
     catch (e) { socAdmin.fnError = e.message || String(e); socAdmin.settings = null; }
   }
   const st = socAdmin.settings, banks = socAdmin.banks || [], ed = socAdmin.editing;
+  if (!socAdmin.testers && !socAdmin.testersError) {
+    try { await socLoadTesters(); } catch (e) { socAdmin.testersError = e.message || String(e); }
+  }
   let h = `<h4 style="margin:0 0 0.6rem">Problem banks</h4>`;
   h += banks.length ? banks.map(b => `<div class="wd-bank"><b>${escapeHTML(b.title)}</b><span class="hint">${b.problem_count} problem${b.problem_count === 1 ? '' : 's'}${b.hidden ? ' · hidden from the Builder' : ''}</span><button type="button" class="btn-small" onclick="socEditBank('${escapeHTML(b.id)}')">Edit</button><button type="button" class="btn-small" onclick="socToggleBank('${escapeHTML(b.id)}', ${b.hidden ? 'false' : 'true'})">${b.hidden ? 'Show' : 'Hide'}</button></div>`).join('') : `<div class="hint">No banks yet.</div>`;
   h += `<div class="lt-toolbar" style="margin:0.6rem 0 0"><button type="button" class="btn-small" onclick="socEditBank(null)">+ Add a bank</button><span class="hint" style="margin:0">A bank is a .txt file: one \\problem per question with its difficulty, solution, rubric, scaffolds and misconceptions (docs/socratic/BANK-FORMAT.md). Drop the file anywhere on this page to add it.</span></div>`;
@@ -5290,6 +5304,19 @@ async function renderSocraticAdmin() {
       <div class="lt-toolbar"><button type="button" class="btn btn-accent btn-small" onclick="socSaveBank()">Save bank</button><button type="button" class="btn-small" onclick="socAdmin.editing = null; renderSocraticAdmin()">Cancel</button>${ed.id ? `<button type="button" class="btn-small" style="margin-left:auto;color:var(--danger);border-color:var(--danger)" onclick="socDeleteBank('${escapeHTML(ed.id)}')">Delete bank</button>` : ''}</div>
     </div>`;
   }
+  h += `<h4 style="margin:1.4rem 0 0.6rem">Who can use Socratic 1</h4>`;
+  if (!socAdmin.testers) h += `<div class="hint" style="color:var(--danger)">The testers list could not be loaded: ${escapeHTML(socAdmin.testersError || '')}. Has supabase/socratic-models-2026-12-17.sql been run?</div>`;
+  else h += `<div class="access-list" id="soc-testers"></div>
+      <div class="lt-toolbar" style="margin:0.6rem 0 0"><button type="button" class="btn btn-accent btn-small" onclick="socSaveTesters()">Save testers</button><span class="hint" style="margin:0" id="soc-testers-note"></span></div>`;
+  if (st) h += `<div class="form-row" style="margin-top:1rem"><label>Students who are not ticked</label><select id="soc-students" onchange="socSaveStudents(this.value)">
+      <option value="off" ${st.student_glimmer === 'off' ? 'selected' : ''}>Cannot use Socratic 1</option>
+      <option value="seats" ${st.student_glimmer === 'seats' ? 'selected' : ''}>Class codes can use Muse Glimmer</option>
+      <option value="all" ${st.student_glimmer === 'all' ? 'selected' : ''}>Class codes and Google accounts can use Muse Glimmer</option></select>
+      <div class="hint">They never get the Claude models, whatever you choose here. Changes at once.</div></div>
+    <h4 style="margin:1.4rem 0 0.6rem">Muse Glimmer on your computer</h4>
+    <div id="soc-worker">${socWorkerHTML(st)}</div>
+    <div class="form-row"><label>This computer's fingerprint</label><input type="text" id="soc-worker-key" spellcheck="false" autocomplete="off" value="${escapeHTML((st.worker && st.worker.key) || '')}" placeholder="64 letters and numbers, printed by the setup command"/><div class="hint">Run <b>node scripts/glimmer-worker.mjs setup</b> on the computer and paste what it prints. Only that computer can then answer for Muse Glimmer. Empty this box and save to shut it out.</div></div>
+    <div class="lt-toolbar"><button type="button" class="btn btn-accent btn-small" onclick="socSaveWorkerKey()">Save fingerprint</button><button type="button" class="btn-small" onclick="socCheckWorker()">Check again</button></div>`;
   h += `<h4 style="margin:1.4rem 0 0.6rem">The tutor</h4>`;
   if (!st) h += `<div class="hint">The tutor's server function is not reachable yet (${escapeHTML(socAdmin.fnError || 'not deployed')}). Deploy it as described in docs/SOCRATIC.md; banks can be written meanwhile.</div>`;
   else {
@@ -5297,7 +5324,7 @@ async function renderSocraticAdmin() {
       <div class="form-row"><label>Guiding prompt${st.defaults.system_prompt ? ' (the built-in default; edit to replace it)' : ''}</label><textarea id="soc-prompt" rows="16" spellcheck="false">${escapeHTML(st.system_prompt)}</textarea></div>
       <div class="form-row"><label>Reminder sent with every turn${st.defaults.reminder ? ' (default)' : ''}</label><textarea id="soc-reminder" rows="4" spellcheck="false">${escapeHTML(st.reminder)}</textarea></div>
       <div class="form-grid-3">
-        <div class="form-row"><label>Model</label><select id="soc-model">${(st.models || []).map(m => `<option value="${m}" ${m === st.model ? 'selected' : ''}>${m}</option>`).join('')}</select></div>
+        <div class="form-row"><label>Model a new session starts with</label><select id="soc-model">${(st.models || []).map(m => `<option value="${m}" ${m === st.model ? 'selected' : ''}>${escapeHTML((st.labels && st.labels[m]) || m)}</option>`).join('')}</select><div class="hint">Testers can change it at any point in the conversation.</div></div>
         <div class="form-row"><label>Effort</label><select id="soc-effort">${['low', 'medium', 'high'].map(e => `<option value="${e}" ${e === st.effort ? 'selected' : ''}>${e}</option>`).join('')}</select></div>
         <div class="form-row"><label>Site spend ceiling per day (USD)</label><input type="number" id="soc-usd" min="0" step="1" value="${escapeHTML(String(st.caps.siteDailyUsd))}"/></div>
         <div class="form-row"><label>Messages per student per week</label><input type="number" id="soc-week" min="1" step="1" value="${escapeHTML(String(st.caps.turnsPerWeek))}"/><div class="hint">Monday to Sunday. Every message a student sends counts as one.</div></div>
@@ -5308,8 +5335,66 @@ async function renderSocraticAdmin() {
       <div class="lt-toolbar"><button type="button" class="btn btn-accent btn-small" onclick="socSaveSettings()">Save tutor settings</button><span class="hint" style="margin:0">Also set a monthly spend limit in the Anthropic Console.</span></div>`;
   }
   box.innerHTML = h;
+  renderSocTesters();
   if (ed) socCheckBank();
   socWireBankDrops(box);
+}
+/* Who may use Socratic 1 with every model (tables oral_testers and oral_tester_groups, kept by admins). The server function reads the same
+   two lists before every reply, so hiding a menu is never what keeps somebody out. Saving writes only what changed. */
+async function socLoadTesters() {
+  const [classes, people, g, u] = await Promise.all([rpc('list_classes'), rpc('list_account_choices'), sb.from('oral_tester_groups').select('group_id'), sb.from('oral_testers').select('user_id'), loadAccountFolders()]);
+  if (g.error) throw g.error; if (u.error) throw u.error;
+  const cs = (g.data || []).map(r => r.group_id), us = (u.data || []).map(r => r.user_id);
+  socAdmin.testers = { classes: new Set(cs), users: new Set(us), wasClasses: new Set(cs), wasUsers: new Set(us), allClasses: classes, allPeople: people }; socAdmin.testersError = null;
+}
+function renderSocTesters(filter = '') {
+  const st = socAdmin.testers, box = $('soc-testers'); if (!st || !box) return;
+  const typing = box.contains(document.activeElement) && document.activeElement.classList.contains('acc-filter');
+  const note = () => {
+    const el = $('soc-testers-note'); if (!el) return;
+    const seats = st.allClasses.filter(c => st.classes.has(c.id)).reduce((a, c) => a + Number(c.seat_count || 0), 0), listed = new Set(st.allPeople.map(p => p.user_id)), other = [...st.users].filter(id => !listed.has(id)).length;
+    el.textContent = `${st.users.size} account${st.users.size === 1 ? '' : 's'}${st.classes.size ? ` and ${st.classes.size} class${st.classes.size === 1 ? '' : 'es'} (${seats} seats)` : ''} ticked.${other ? ` ${other} of them ${other === 1 ? 'is a class code or an admin' : 'are class codes or admins'} and not in this list.` : ''}`;
+  };
+  box.innerHTML = `${acctPickerHTML(st, filter, 'soctest', 'renderSocTesters(this.value)')}
+    <div class="hint" style="margin-top:0.6rem;">Ticked accounts and every seat of a ticked class get the whole model menu, Claude included, and their messages to Claude cost money. Admins always can.</div>`;
+  acctPickerBind(box, st, 'soctest', note); note();
+  const filt = box.querySelector('.acc-filter'); if (filt && typing) { filt.focus(); filt.setSelectionRange(filt.value.length, filt.value.length); }
+}
+async function socSaveTesters() {
+  const st = socAdmin.testers; if (!st) return;
+  const plus = (a, b) => [...a].filter(x => !b.has(x));
+  try {
+    const addU = plus(st.users, st.wasUsers), delU = plus(st.wasUsers, st.users), addC = plus(st.classes, st.wasClasses), delC = plus(st.wasClasses, st.classes);
+    const run = async q => { const { error } = await q; if (error) throw error; };
+    if (addU.length) await run(sb.from('oral_testers').upsert(addU.map(id => ({ user_id: id }))));
+    if (addC.length) await run(sb.from('oral_tester_groups').upsert(addC.map(id => ({ group_id: id }))));
+    if (delU.length) await run(sb.from('oral_testers').delete().in('user_id', delU));
+    if (delC.length) await run(sb.from('oral_tester_groups').delete().in('group_id', delC));
+    st.wasUsers = new Set(st.users); st.wasClasses = new Set(st.classes); toast('Testers saved');
+  } catch (e) { toast('Could not save: ' + (e.message || e), true); }
+}
+async function socSaveStudents(value) {
+  const { error } = await sb.from('oral_settings').upsert([{ key: 'student_glimmer', value }]);
+  if (error) { toast('Could not save: ' + error.message, true); return; }
+  if (socAdmin.settings) socAdmin.settings.student_glimmer = value; toast('Saved');
+}
+function socWorkerHTML(st) {
+  const w = (st && st.worker) || {}, seen = w.seen_at ? new Date(w.seen_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '';
+  if (!w.key) return '<div class="hint">No computer is set up yet, so Muse Glimmer shows as offline.</div>';
+  if (w.online) return `<div class="wd-check ok" style="margin-bottom:0.6rem">Online. ${({ busy: 'Writing a reply.', loading: 'Glimmer is starting.', ready: 'Glimmer is loaded.' })[w.phase] || 'Glimmer loads when a message arrives.'}</div>`;
+  return `<div class="wd-check bad" style="margin-bottom:0.6rem">Offline. ${seen ? `Last seen ${escapeHTML(seen)}.` : 'It has not connected yet.'} The computer may be off, asleep or without internet.</div>`;
+}
+async function socCheckWorker() {
+  try { const st = await ltFnStream('socratic', { action: 'settings' }); if (socAdmin.settings) socAdmin.settings.worker = st.worker; const el = $('soc-worker'); if (el) el.innerHTML = socWorkerHTML(st); }
+  catch (e) { toast('Could not check: ' + (e.message || e), true); }
+}
+async function socSaveWorkerKey() {
+  const v = $('soc-worker-key').value.trim().toLowerCase();
+  if (/^glw_/.test(v)) { toast('That is the key itself. Paste the fingerprint instead; the key stays on the computer.', true); $('soc-worker-key').value = ''; return; }
+  if (v && !/^[0-9a-f]{64}$/.test(v)) { toast('A fingerprint is 64 letters and numbers (0 to 9, a to f).', true); return; }
+  const { error } = await sb.from('oral_settings').upsert([{ key: 'worker_key_hash', value: v }]);
+  if (error) { toast('Could not save: ' + error.message, true); return; }
+  toast(v ? 'Fingerprint saved' : 'That computer is shut out'); socCheckWorker();
 }
 /* A bank file can be dropped on the drop zone, on the text box, or anywhere on the Socratic page. With no editor open it starts a new bank. */
 function socWireBankDrops(box) {
@@ -6726,11 +6811,11 @@ const WIDGETS = {
   },
   socratic: {
     label: 'Socratic 1',
-    texts: ['socStart', 'socLevelAsk', 'socSend', 'socEnd', 'socAgain', 'socSkip', 'socPlaceholder', 'socProgress', 'socAllDone', 'socThinking', 'socLimit', 'socSiteLimit', 'socError', 'socEnded', 'socReportButton', 'socReportIntro', 'socReportPlaceholder', 'socReportSend', 'socReportSent', 'socReportError', 'socNoBank', 'socDoneLine', 'socNotDone', 'socNoSession'],
+    texts: ['socStart', 'socLevelAsk', 'socSend', 'socEnd', 'socAgain', 'socSkip', 'socPlaceholder', 'socProgress', 'socAllDone', 'socThinking', 'socLimit', 'socSiteLimit', 'socError', 'socEnded', 'socReportButton', 'socReportIntro', 'socReportPlaceholder', 'socReportSend', 'socReportSent', 'socReportError', 'socNoBank', 'socModel', 'socModelOffline', 'socOffline', 'socOfflineWait', 'socLoading', 'socReading', 'socQueued', 'socCancel', 'socNotOpen', 'socDoneLine', 'socNotDone', 'socNoSession'],
     description: 'A conversation with a tutor that poses problems from a bank you write, listens to the student reason in words, and credits, corrects or scaffolds. Formative only: nothing is graded.',
     device: 'Needs a signed-in student (access code or account) and an internet connection. No camera.',
     records: 'Nothing into lab tables. Each conversation is kept as its own session; the student sees their own, admins see every student\'s in the lab review. The report can show a completion line or the whole conversation.',
-    file: 'widgets/socratic.v9.js',
+    file: 'widgets/socratic.v10.js',
     noTable: true, needsLogin: true, noDemo: true, transcript: true, settings: true,
     options: [
       { name: 'bank', label: 'Problem bank', kind: 'bank', help: 'Written and edited on the Widgets tab, under Socratic tutor.' },
@@ -6924,7 +7009,7 @@ function ltBindWidgets(area, host) {
           runs: () => (host.runs ? host.runs(opts) : []), runClear: id => !!(host.runClear && host.runClear(id, opts)), runWriter: id => (host.runWriter ? host.runWriter(id, opts) : null),   // tools that record whole runs (WIDGETS[type].runs)
           runMix: (id, seconds) => !!(host.runMix && host.runMix(id, opts, seconds)),
           confirm: msg => window.confirm(msg),
-          call: (payload, onDelta) => ltFnStream('socratic', { ...payload, lab_id: host.labId }, onDelta),   // the site's server function, with the student's login
+          call: (payload, onDelta, onStatus) => ltFnStream('socratic', { ...payload, lab_id: host.labId }, onDelta, onStatus),   // the site's server function, with the student's login
           renderMath: node => { try { renderMathIn([node]); socTidyMath(node); } catch (e) { /* ignore */ } },
           updated: () => { socraticForget(state.session && state.session.user ? state.session.user.id : null, opts.bank); const area = el.closest('#lab-content-area, #lab-markup-preview'); if (area && area.querySelector('.rp-mirror[data-mirror-socratic]')) rpRefreshMirrors(area); },
           fail: why => { if (g !== gen) return; if (why === 'nocamera') { stop('idle'); noCamera(); } else showFailed(getText(why === 'denied' ? 'widgetDenied' : 'widgetFailed')); },
@@ -6951,7 +7036,7 @@ function socFullpageSync() {
 /* SOC-FULLPAGE-END */
 
 /* ---------- Server functions: POST with the signed-in user's token; replies stream as server-sent events ---------- */
-async function ltFnStream(name, payload, onDelta) {
+async function ltFnStream(name, payload, onDelta, onStatus) {
   if (!sb) throw new Error('offline');
   const { data: { session } } = await sb.auth.getSession(); if (!session) throw new Error('sign in first');
   const res = await fetch(`${CONFIG.SUPABASE_URL}/functions/v1/${name}`, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: CONFIG.SUPABASE_KEY, Authorization: 'Bearer ' + session.access_token }, body: JSON.stringify(payload) });
@@ -6966,6 +7051,7 @@ async function ltFnStream(name, payload, onDelta) {
       const line = chunk.split('\n').find(l => l.startsWith('data: ')); if (!line) continue;
       let ev; try { ev = JSON.parse(line.slice(6)); } catch (e) { continue; }
       if (ev.type === 'delta') { if (onDelta) onDelta(ev.text); }
+      else if (ev.type === 'status') { if (onStatus) onStatus(ev); }   // a reply that is waiting in line or being prepared (Socratic 1 on the owner's computer)
       else if (ev.type === 'done') done = ev;
       else if (ev.type === 'error') throw new Error(ev.message || 'error');
     }

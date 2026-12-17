@@ -37,6 +37,30 @@ as it runs low, the site-wide daily spend ceiling, and the problem banks (drop a
 | Report | `\usesocratic{widget-id}` shows one line, "Socratic topics credited: N of M · K problems worked", once a session has ended; `\usesocratic[transcript]{…}` shows the whole conversation and the tutor's closing summary too. Builder: "Include the tutor session". |
 | Banks | Exact grammar and every option in `docs/socratic/BANK-FORMAT.md`; worked example `docs/socratic/sample-bank.txt`; parsed by `parseBank` (function) and `oralParseBank` (admin check) — identical grammars, keep them in step. |
 
+## Models, testers and the local model (2026-12-17)
+
+**Menu.** Sonnet 5.5, Haiku 5.5 and Muse Glimmer (`MENU` in the function). `widgets/socratic.v10.js` draws it in the foot row, only when the account may use more than one model. The choice goes with each message (`model` in `start`, `turn`, `skip`, `end`), so it can change mid-chat; the next model gets the whole conversation. The session row keeps the last one used, `oral_messages.model` says who wrote each reply. "Model a new session starts with" on the Widgets tab is the default.
+
+**Who.** `accessOf()` in the function decides before every action; the menu is only a picture of it. Admins, ticked accounts (`oral_testers`) and every seat of a ticked class (`oral_tester_groups`) get every model. Everyone else gets nothing, or Muse Glimmer only when `oral_settings.student_glimmer` is `seats` (class codes) or `all` (Google accounts too). **Accounts that are not ticked never get a Claude model** (owner, 2026-12-17: he does not want Sonnet tied to Google accounts, and students need clearance first). A refused account sees `socNotOpen`; it can still end a session it has open. The first run of the SQL ticks every account that already had a session.
+
+**Muse Glimmer** runs on the owner's computer (llama.cpp, files in `~/LocalAI`). Nothing can connect in to it: `scripts/glimmer-worker.mjs` asks the function for work.
+
+1. The page sends a message. The function saves it and adds a row to `oral_jobs`, then follows that row and streams it to the page. After 100 seconds it answers `pending` and the page asks again (`job`), so a reply can take as long as it needs, and a reload picks it up (`resume` returns `job`).
+2. The laptop program is waiting in `worker-next` (up to 20 s a call; each call is also its sign of life in `oral_worker`, and it counts as online for 45 s). It gets the finished request, starts Glimmer if needed, and sends the text back about once a second (`worker-progress`).
+3. `worker-done` saves the reply through the same `finishTurn` as a Claude reply.
+
+Testers and class codes go ahead of Google accounts in line (`prio`). While Glimmer is offline a message is not saved and stays in the box. **Stop waiting** (`cancel`) puts the words back in the box; a failed reply does the same. `warm` makes the laptop read the bank while the student reads the opening.
+
+**What Glimmer is told** (`local.ts`): the prompt and reminder in force, with "quote the student" lines swapped for the owner's rule (the verdict first, then what to change, never open by repeating the student); the bank as questions only (a 50-problem bank is about 12,000 tokens instead of 40,000; the laptop reads about 150 a second); and, in the reminder, the full record of the problem in play.
+
+**The progress line.** Glimmer often leaves out the hidden state line. `resolveState` then recognises a newly posed problem by the first words of its question and, when a problem was open, asks Glimmer one question with a fixed choice of answers (credited, revealed, open) after the reply is already on the page. The line it works out is written into the stored `raw`, so the next model sees a normal transcript.
+
+**The laptop program's key.** `setup` makes it in `~/.config/ohschemlabs/glimmer.key` and prints its SHA-256 fingerprint, which the owner pastes on the Widgets tab (`oral_settings.worker_key_hash`). The site never has the key. It opens the `worker-*` actions only. Emptying the box shuts the computer out. The program logs times and token counts, never text, and Glimmer's own output is discarded. Commands: `setup`, `status`, `stop`, `start`. After changing the script run `start` again: the job runs a copy outside Dropbox.
+
+**Deploy** the function with `--no-verify-jwt`: the laptop has a key, not a login. The function checks every caller itself. Run `supabase/socratic-models-2026-12-17.sql` first.
+
+**A different computer or model.** Same script and steps on the new machine; a new fingerprint replaces the old one. For another model change `LOCAL_LABEL`, `LOCAL_PARAMS` and the file names in the script.
+
 ## How a session opens (2026-11-10)
 
 Nothing is sent to the tutor until the student answers. A full-page tutor mounts only when its tab is shown (`socFullpageSync` calls the widget's `_ltAutoStart`), asks the function `resume` (no model call), and shows either the open session or one **Start session** button (`socStart`). In the boxed widget the host's Start button counts as that press (`ctx.begin`). `start` then creates the session and stores a written opening as the first assistant message: the bank's `\intro{…}`, then its `\levelcheck{…}` or the site text `socLevelAsk`. No model call, no usage row, no cost. A hidden note before it tells the tutor what the student was shown.
@@ -66,7 +90,7 @@ A monthly spend limit in the Anthropic Console is the backstop.
 1. **Tables.** Supabase dashboard → SQL editor → paste all of `supabase/socratic.sql` → Run.
 2. **Command line.** In a terminal, in the Lab Site folder: `npx supabase login` (opens the browser), then
    `npx supabase link --project-ref nioebkjtrweyxvboajyv`. After that the assistant can run
-   `npx supabase functions deploy socratic` for every change.
+   `npx supabase functions deploy socratic --no-verify-jwt` for every change.
 3. **Key.** `npx supabase secrets set ANTHROPIC_API_KEY=sk-ant-…` in your own terminal (never pasted into chat), or
    dashboard → Edge Functions → Secrets. Set a monthly spend limit in the Anthropic Console.
 

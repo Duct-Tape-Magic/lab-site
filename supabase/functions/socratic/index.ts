@@ -4,11 +4,17 @@
 // mid-conversation system message), streams the reply as server-sent events, strips and stores the hidden state line and
 // moves the difficulty target in code. All rows are written here with the service role; students only ever read their own.
 //
-// Deploy:  npx supabase functions deploy socratic --project-ref nioebkjtrweyxvboajyv
+// A reply can also be written by a model on the owner's own computer (2026-12-17): the student's message becomes a row in oral_jobs, the
+// laptop program (scripts/glimmer-worker.mjs) asks this function for work, sends the reply back as it is written, and the function saves it.
+//
+// Deploy:  npx supabase functions deploy socratic --no-verify-jwt --project-ref nioebkjtrweyxvboajyv
+//          (--no-verify-jwt because the laptop program has its own key, not a login. Every request is checked below: a signed-in user for
+//          everything the site asks, the laptop's key for the worker-* actions, and nothing at all for anyone else.)
 // Secrets: ANTHROPIC_API_KEY (set by the owner only). SUPABASE_URL / SUPABASE_ANON_KEY / SUPABASE_SERVICE_ROLE_KEY are provided.
 
 import Anthropic from "npm:@anthropic-ai/sdk";
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { LOCAL, LOCAL_LABEL, LOCAL_PARAMS, ONLINE_MS, localMessages, localReminder, localSystem, resolveState, sameText, sha256, stateLine, visible } from "./local.ts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -23,6 +29,13 @@ const MODELS: Record<string, { in: number; out: number; read: number; w1h: numbe
   "claude-haiku-5-5": { in: 0.10, out: 0.50, read: 0.01, w1h: 0.20, w5m: 0.125 },
   "claude-opus-5-5": { in: 4.0, out: 20.0, read: 0.20, w1h: 8.0, w5m: 5.0 },
 };
+// The menu, in the order it is shown. A default model the owner picked that is not listed here is added to it.
+const MENU: { id: string; label: string }[] = [
+  { id: "claude-sonnet-5-5", label: "Sonnet 5.5" },
+  { id: "claude-haiku-5-5", label: "Haiku 5.5" },
+  { id: LOCAL, label: LOCAL_LABEL },
+];
+const LABELS: Record<string, string> = { "claude-opus-5-5": "Opus 5.5", ...Object.fromEntries(MENU.map((m) => [m.id, m.label])) };
 const DEFAULTS = {
   model: "claude-sonnet-5-5",
   effort: "medium",
@@ -242,13 +255,15 @@ function applyState(s: Session, bank: Bank, state: any) {
   }
   if (state.flag && state.flag !== "none" && state.pid) { s.served[state.pid] = s.served[state.pid] || { status: "open", difficulty: byPid[state.pid]?.difficulty, studentTurns: 0 }; s.served[state.pid].flag = state.flag; }
 }
-function buildReminder(s: Session, bank: Bank, reminder: string): string {
+// most: how many of the remaining problems to list, the best choices first (the local model reads this list afresh on every turn, slowly); 0 lists all.
+function buildReminder(s: Session, bank: Bank, reminder: string, most = 0): string {
   const used = Object.entries(s.served).map(([pid, r]: [string, any]) => `${pid} (${r.status}${pid === s.current_pid ? ", current" : ""}${r.flag ? ", flag " + r.flag : ""})`);
   const remaining = bank.problems.filter((p) => !s.served[p.pid]);
   const c = conceptState(s, bank);
   const onNeeds = remaining.filter((p) => p.concepts.some((k) => c.needs_work.includes(k)));
   const pool = c.needs_work.length && onNeeds.length ? onNeeds : remaining;   // a revealed concept comes back before anything new
-  const listOf = (ps: Problem[]) => ps.map((p) => `${p.pid} (d${p.difficulty}${p.opener ? ", opener" : ""}: ${p.concepts.join(", ")})`).join("; ");
+  const fit = (p: Problem) => Math.abs(p.difficulty - s.target_difficulty) * 2 - p.concepts.filter((k) => !c.credited.includes(k)).length - (p.opener && !used.length ? 1 : 0);
+  const listOf = (ps: Problem[]) => (most && used.length && ps.length > most ? [...ps].sort((a, b) => fit(a) - fit(b)).slice(0, most) : ps).map((p) => `${p.pid} (d${p.difficulty}${p.opener ? ", opener" : ""}: ${p.concepts.join(", ")})`).join("; ");
   const lines = [reminder.trim(), "",
     `Session status. Problems used: ${used.length ? used.join("; ") : "none yet"}.`,
     `Concepts credited so far: ${c.credited.length ? c.credited.join(", ") : "none yet"} (${c.credited.length} of ${c.total}).`,
@@ -279,7 +294,8 @@ async function loadSettings() {
   return {
     system_prompt: (kv.system_prompt || "").trim() || DEFAULTS.system_prompt,
     reminder: (kv.reminder || "").trim() || DEFAULTS.reminder,
-    model: MODELS[kv.model] ? kv.model : DEFAULTS.model,
+    model: MODELS[kv.model] || kv.model === LOCAL ? kv.model : DEFAULTS.model,
+    student_glimmer: ["seats", "all"].includes(kv.student_glimmer) ? kv.student_glimmer : "off",   // students (not ticked as testers) and the local model: off, class codes only, or every account
     effort: ["low", "medium", "high"].includes(kv.effort) ? kv.effort : DEFAULTS.effort,
     caps,
     carry_summary: kv.carry_summary === "on",   // off unless the owner turns it on: a new session starts clean
@@ -307,7 +323,7 @@ async function loadSessionAny(id: string): Promise<Session> {   // admin houseke
 }
 async function saveSession(s: Session, bank?: Bank) {
   if (bank) s.concepts = conceptState(s, bank);
-  const row: any = { ended_at: s.ended_at, target_difficulty: s.target_difficulty, served: s.served, current_pid: s.current_pid, summary: s.summary, turns: s.turns, cost: s.cost, concepts: s.concepts ?? null };
+  const row: any = { ended_at: s.ended_at, target_difficulty: s.target_difficulty, served: s.served, current_pid: s.current_pid, summary: s.summary, turns: s.turns, cost: s.cost, concepts: s.concepts ?? null, model: s.model };
   let { error } = await admin.from("oral_sessions").update(row).eq("id", s.id);
   if (error && /concepts/.test(error.message)) { delete row.concepts; ({ error } = await admin.from("oral_sessions").update(row).eq("id", s.id)); }   // until `alter table oral_sessions add column concepts jsonb` has been run
   if (error) throw error;
@@ -335,9 +351,10 @@ async function weeklyTurns(userId: string): Promise<number> {
   const { data } = await admin.from("oral_usage").select("turns").eq("user_id", userId).gte("day", weekStart());
   return (data || []).reduce((a: number, r: any) => a + Number(r.turns || 0), 0);
 }
-async function checkCaps(userId: string, caps: { turnsPerWeek: number; warnAt: number; siteDailyUsd: number }): Promise<{ limit: string | null; remaining: number }> {
+async function checkCaps(userId: string, caps: { turnsPerWeek: number; warnAt: number; siteDailyUsd: number }, model: string): Promise<{ limit: string | null; remaining: number }> {
   const used = await weeklyTurns(userId), remaining = Math.max(0, caps.turnsPerWeek - used);
   if (remaining <= 0) return { limit: "limit", remaining: 0 };
+  if (model === LOCAL) return { limit: null, remaining };   // the spend ceiling is about money; the local model costs none
   const { data: all } = await admin.from("oral_usage").select("cost").eq("day", today());
   const spent = (all || []).reduce((a: number, r: any) => a + Number(r.cost || 0), 0);
   if (caps.siteDailyUsd > 0 && spent >= caps.siteDailyUsd) return { limit: "site-limit", remaining };
@@ -358,10 +375,30 @@ async function addUsage(userId: string, usage: any, cost: number) {
 // The key as the owner set it; a doubled "sk-ant-" (pasted after a template's prefix) and stray whitespace are forgiven.
 const apiKey = () => (Deno.env.get("ANTHROPIC_API_KEY") || "").trim().replace(/^sk-ant-(?=sk-ant-)/, "");
 const anthropic = new Anthropic({ apiKey: apiKey() });
-async function runTurn(s: Session, bank: Bank, settings: Awaited<ReturnType<typeof loadSettings>>, userBlocks: any[], hidden: boolean, send: (o: unknown) => void) {
+// Saves the student's message and counts the try. The caller undoes it when no reply comes, so no unanswered turn is left behind.
+async function beginTurn(s: Session, userBlocks: any[], hidden: boolean): Promise<number> {
   const { data: userRow, error: uerr } = await admin.from("oral_messages").insert({ session_id: s.id, role: "user", blocks: userBlocks, hidden }).select("id").single();
   if (uerr) throw uerr;
   if (!hidden && s.current_pid && s.served[s.current_pid]?.status === "open") s.served[s.current_pid].studentTurns = (s.served[s.current_pid].studentTurns || 0) + 1;
+  return userRow.id;
+}
+async function undoTurn(s: Session, userMessageId: number, hidden: boolean) {
+  await admin.from("oral_messages").delete().eq("id", userMessageId);
+  if (!hidden && s.current_pid && s.served[s.current_pid]?.status === "open") s.served[s.current_pid].studentTurns = Math.max(0, (s.served[s.current_pid].studentTurns || 1) - 1);
+}
+// Saves a finished reply and moves the session on. Both kinds of model end here.
+async function finishTurn(s: Session, bank: Bank, userMessageId: number, raw: string, text: string, state: any, usage: any, cost: number, model: string) {
+  const { data: arow, error: aerr } = await admin.from("oral_messages").insert({ session_id: s.id, role: "assistant", blocks: [{ type: "text", text: raw }], raw, text, state, usage, cost, model }).select("id").single();
+  if (aerr) throw aerr;
+  applyState(s, bank, state);
+  s.turns += 1; s.cost = Number(s.cost || 0) + cost;
+  await saveSession(s, bank);
+  await addUsage(s.user_id, usage, cost);
+  return { id: arow.id, userMessageId, text, state, cost };
+}
+const NO_REPLY = "I can't take that one up here. Let's stay with the problem: tell me what you were thinking.";
+async function runTurn(s: Session, bank: Bank, settings: Awaited<ReturnType<typeof loadSettings>>, userBlocks: any[], hidden: boolean, send: (o: unknown) => void) {
+  const userMessageId = await beginTurn(s, userBlocks, hidden);
   const history = await loadMessages(s.id);
   const messages: any[] = history.map((m: any) => m.role === "assistant" ? { role: "assistant", content: m.raw || m.text || "" } : { role: "user", content: m.blocks });
   const last = messages[messages.length - 1];
@@ -371,7 +408,7 @@ async function runTurn(s: Session, bank: Bank, settings: Awaited<ReturnType<type
     model: s.model, max_tokens: 4000,
     system: [{ type: "text", text: settings.system_prompt }, { type: "text", text: renderBank(bank), cache_control: { type: "ephemeral", ttl: "1h" } }],
     messages, output_config: { effort: s.effort },
-    betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",   // a safety-classifier decline is retried server-side on the recommended model
+    betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",   // a safety-classifier decline is retried server-side on the recommended model (Haiku has no such model: there a decline stays a decline and NO_REPLY is shown)
   };
   let raw = "", final: any;
   try {
@@ -381,20 +418,183 @@ async function runTurn(s: Session, bank: Bank, settings: Awaited<ReturnType<type
     }
     final = await stream.finalMessage();
   } catch (e) {
-    await admin.from("oral_messages").delete().eq("id", userRow.id);   // the model never answered: leave no unanswered turn behind
-    if (!hidden && s.current_pid && s.served[s.current_pid]?.status === "open") s.served[s.current_pid].studentTurns = Math.max(0, (s.served[s.current_pid].studentTurns || 1) - 1);
+    await undoTurn(s, userMessageId, hidden);   // the model never answered: leave no unanswered turn behind
     throw e;
   }
-  if (final.stop_reason === "refusal" || !raw.trim()) raw = raw.trim() || "I can't take that one up here. Let's stay with the problem: tell me what you were thinking.";
+  if (final.stop_reason === "refusal" || !raw.trim()) raw = raw.trim() || NO_REPLY;
   const { text, state } = parseStateLine(raw);
-  const usage = final.usage || {}, cost = costOf(s.model, usage);
-  const { data: arow, error: aerr } = await admin.from("oral_messages").insert({ session_id: s.id, role: "assistant", blocks: [{ type: "text", text: raw }], raw, text, state, usage, cost }).select("id").single();
-  if (aerr) throw aerr;
-  applyState(s, bank, state);
-  s.turns += 1; s.cost = Number(s.cost || 0) + cost;
-  await saveSession(s, bank);
-  await addUsage(s.user_id, usage, cost);
-  return { id: arow.id, userMessageId: userRow.id, text, state, cost };
+  const usage = final.usage || {};
+  return finishTurn(s, bank, userMessageId, raw, text, state, usage, costOf(s.model, usage), s.model);
+}
+
+// ---------- who may use which model ----------
+type Access = { tester: boolean; models: string[]; prio: number };
+async function accessOf(user: any, isAdmin: boolean, settings: { student_glimmer: string; model: string }): Promise<Access> {
+  const seat = user.app_metadata?.role === "seat";
+  let tester = isAdmin;
+  if (!tester) {
+    const { data, error } = await admin.from("oral_testers").select("user_id").eq("user_id", user.id).maybeSingle();
+    if (error) throw error;
+    tester = !!data;
+  }
+  if (!tester) {
+    const { data: gm, error: e1 } = await admin.from("group_members").select("group_id").eq("user_id", user.id);
+    if (e1) throw e1;
+    if (gm?.length) {
+      const { data: tg, error: e2 } = await admin.from("oral_tester_groups").select("group_id").in("group_id", gm.map((g: any) => g.group_id));
+      if (e2) throw e2;
+      tester = !!tg?.length;
+    }
+  }
+  const student = settings.student_glimmer === "all" || (settings.student_glimmer === "seats" && seat);
+  const all = [...MENU.map((m) => m.id), ...(MENU.some((m) => m.id === settings.model) ? [] : [settings.model])];
+  return { tester, models: tester ? all : student ? [LOCAL] : [], prio: tester || seat ? 0 : 1 };
+}
+async function worker(): Promise<{ online: boolean; seen_at: string | null; phase: string | null }> {
+  const { data } = await admin.from("oral_worker").select("seen_at, phase").eq("id", 1).maybeSingle();
+  return { online: !!data?.seen_at && Date.now() - Date.parse(data.seen_at) < ONLINE_MS, seen_at: data?.seen_at || null, phase: data?.phase || null };
+}
+// The model for the next reply: what the menu says if this account may use it, else the session's own, else the owner's default, else whatever is open to them.
+const pickModel = (access: Access, asked: unknown, current: string | null, dflt: string) => [String(asked || ""), current || "", dflt, access.models[0]].find((m) => access.models.includes(m)) as string;
+async function menuFor(access: Access, model: string) {
+  const on = access.models.includes(LOCAL) ? (await worker()).online : false;
+  return { model, models: access.models.map((id) => ({ id, label: LABELS[id] || id, ...(id === LOCAL ? { local: true, offline: !on } : {}) })) };
+}
+
+// ---------- replies written on the owner's computer ----------
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const OPEN_JOB = ["queued", "running", "checking", "finishing"];
+async function openJob(sessionId: string) {
+  const { data, error } = await admin.from("oral_jobs").select("*").eq("session_id", sessionId).neq("kind", "warm").in("status", OPEN_JOB).order("id", { ascending: false }).limit(1).maybeSingle();
+  if (error) throw error;
+  return data;
+}
+async function setJob(id: number, from: string[], patch: Record<string, unknown>): Promise<boolean> {   // moves a job on only if it is still where the caller thinks it is
+  const { data, error } = await admin.from("oral_jobs").update(patch).eq("id", id).in("status", from).select("id");
+  if (error) throw error;
+  return !!data?.length;
+}
+async function queueTurn(s: Session, bank: Bank, userBlocks: any[], hidden: boolean, kind: string, prio: number): Promise<number> {
+  const userMessageId = await beginTurn(s, userBlocks, hidden);
+  try {
+    await saveSession(s, bank);   // before the job exists, so the laptop can never pick it up with the session half saved
+    const { data, error } = await admin.from("oral_jobs").insert({ session_id: s.id, kind, prio, user_message_id: userMessageId, status: "queued" }).select("id").single();
+    if (error) throw error;
+    return data.id;
+  } catch (e) { await undoJob({ session_id: s.id, kind, user_message_id: userMessageId }); throw e; }
+}
+async function undoJob(job: any): Promise<string> {   // a reply that will not come: the session goes back to how it was, and the student gets their words back
+  const { data: um } = job.user_message_id ? await admin.from("oral_messages").select("blocks, hidden").eq("id", job.user_message_id).maybeSingle() : { data: null };
+  if (!um) return "";
+  const s = await loadSessionAny(job.session_id);
+  await undoTurn(s, job.user_message_id, !!um.hidden);
+  if (job.kind === "skip" && s.current_pid && s.served[s.current_pid]?.status === "skipped") s.served[s.current_pid].status = "open";
+  await saveSession(s);
+  return um.hidden ? "" : (um.blocks || []).filter((b: any) => b.type === "text").map((b: any) => b.text).join("\n");
+}
+async function localHistory(sessionId: string) {
+  return (await loadMessages(sessionId)).map((m: any) => ({ role: m.role, content: m.role === "assistant" ? (m.raw || m.text || "") : (m.blocks || []).filter((b: any) => b.type === "text").map((b: any) => b.text).join("\n") }));
+}
+// Follows a queued reply and streams it to the page. A reply can take longer than one request may last, so after a while the page is told to ask again.
+function relay(jobId: number, sessionId: string, after: (send: (o: unknown) => void, job: any) => Promise<void>) {
+  return sseResponse(async (send) => {
+    let sent = "", told = "", beat = Date.now(); const until = Date.now() + 100_000;
+    for (;;) {
+      const { data: job, error } = await admin.from("oral_jobs").select("*").eq("id", jobId).maybeSingle();
+      if (error) throw error;
+      if (!job || job.session_id !== sessionId) throw new Error("reply not found");
+      if (job.status === "failed") throw new Error("the local model could not answer");
+      if (job.status === "done" || job.status === "cancelled") return after(send, job);
+      const p = String(job.partial || "");
+      if (p !== sent) {
+        if (p.startsWith(sent)) send({ type: "delta", text: p.slice(sent.length) }); else { send({ type: "status", restart: true }); if (p) send({ type: "delta", text: p }); }
+        sent = p; beat = Date.now();
+      }
+      const w = await worker();
+      let ahead = 0;
+      if (job.status === "queued") {
+        const { data: others } = await admin.from("oral_jobs").select("id, prio, status").neq("kind", "warm").neq("id", job.id).in("status", OPEN_JOB);
+        ahead = (others || []).filter((o: any) => o.status !== "queued" || o.prio < job.prio || (o.prio === job.prio && o.id < job.id)).length;
+      }
+      const st = { type: "status", state: job.status, online: w.online, phase: w.phase, ahead, read: job.read_pct }, sig = JSON.stringify(st);
+      if (sig !== told || Date.now() - beat > 10_000) { send(st); told = sig; beat = Date.now(); }
+      if (Date.now() > until) { send({ type: "done", pending: job.id }); return; }
+      await sleep(700);
+    }
+  });
+}
+
+// What the laptop program asks and sends. Its key opens these four actions and nothing else.
+async function workerAction(action: string, body: any): Promise<Response> {
+  const beat = (phase: unknown) => admin.from("oral_worker").upsert({ id: 1, seen_at: new Date().toISOString(), phase: String(phase || "idle").slice(0, 20) });
+  if (action === "worker-next") {   // waits up to 20 seconds for something to do
+    const { error: berr } = await beat(body.phase); if (berr) throw berr;
+    // The laptop is asking for work, so it is not writing anything: a job that still says so was cut short (the lid closed, the program restarted).
+    await admin.from("oral_jobs").update({ status: "cancelled", partial: null }).eq("kind", "warm").in("status", ["running"]).lt("beat_at", new Date(Date.now() - (body.fresh ? 0 : 30_000)).toISOString());
+    await admin.from("oral_jobs").update({ status: "queued", partial: null, read_pct: null }).in("status", ["running", "checking"]).lt("beat_at", new Date(Date.now() - (body.fresh ? 0 : 30_000)).toISOString());
+    const until = Date.now() + 20_000;
+    for (;;) {
+      const { data: rows, error } = await admin.from("oral_jobs").select("*").eq("status", "queued").order("prio").order("id").limit(1);
+      if (error) throw error;
+      const job = rows?.[0];
+      if (job && await setJob(job.id, ["queued"], { status: "running", beat_at: new Date().toISOString(), partial: null, read_pct: null })) {
+        try {
+          const settings = await loadSettings(), s = await loadSessionAny(job.session_id), bank = await loadBank(s.bank_id);
+          const messages = localMessages(localSystem(settings.system_prompt, bank), await localHistory(s.id), job.kind === "warm" ? null : localReminder(buildReminder(s, bank, settings.reminder, 12), s, bank));
+          return json(200, { job: { id: job.id, kind: job.kind, request: { ...LOCAL_PARAMS, ...(job.kind === "warm" ? { max_tokens: 1 } : {}), messages } } });
+        } catch (e) {
+          console.error("job", job.id, (e as Error).message);
+          if (await setJob(job.id, ["running"], { status: "failed" }) && job.kind !== "warm") await undoJob(job);
+        }
+      }
+      if (Date.now() > until) return json(200, { job: null });
+      await sleep(1000);
+    }
+  }
+  const { data: job, error } = await admin.from("oral_jobs").select("*").eq("id", Number(body.job_id) || 0).maybeSingle();
+  if (error) throw error;
+  await beat(body.phase || "busy");
+  if (!job || !["running", "checking"].includes(job.status)) return json(200, { gone: true });   // cancelled, or handed out again
+  const now = new Date().toISOString();
+  if (action === "worker-progress") {
+    const patch: any = { beat_at: now };
+    if (typeof body.text === "string") patch.partial = visible(body.text);
+    if (Number.isFinite(body.read_pct)) patch.read_pct = Math.max(0, Math.min(100, Math.round(body.read_pct)));
+    return json(200, { gone: !await setJob(job.id, ["running", "checking"], patch) });
+  }
+  if (action === "worker-fail") {
+    if (await setJob(job.id, ["running", "checking"], { status: "failed", partial: null }) && job.kind !== "warm") await undoJob(job);
+    return json(200, { ok: true });
+  }
+  if (action !== "worker-done") return json(400, { error: "unknown action" });
+  if (job.kind === "warm") { await setJob(job.id, ["running"], { status: "done" }); return json(200, { ok: true }); }
+  const s = await loadSessionAny(job.session_id), bank = await loadBank(s.bank_id);
+  const parsed = parseStateLine(String(body.raw || "")), text = visible(parsed.text) || NO_REPLY;
+  let state: any = null;
+  if (job.kind !== "end") {
+    const { data: um } = await admin.from("oral_messages").select("blocks").eq("id", job.user_message_id).maybeSingle();
+    const said = job.kind === "skip" ? "" : (um?.blocks || []).map((b: any) => b.text || "").join("\n");
+    const r = resolveState(bank, s, said, text, parsed.state, "verdict" in body ? body.verdict : undefined);
+    if ("ask" in r) {   // the reply is complete and can be read; one short question settles whether the answer was accepted
+      if (!await setJob(job.id, ["running", "checking"], { status: "checking", partial: text, beat_at: now })) return json(200, { gone: true });
+      return json(200, { ask: { max_tokens: 1500, temperature: 0, chat_template_kwargs: LOCAL_PARAMS.chat_template_kwargs, messages: r.ask.messages, response_format: { type: "json_schema", json_schema: { name: "verdict", strict: true, schema: r.ask.schema } } } });
+    }
+    state = r.state;
+  }
+  if (!await setJob(job.id, ["running", "checking"], { status: "finishing", partial: text, beat_at: now })) return json(200, { gone: true });
+  try {
+    const u = body.usage || {}, n = (x: unknown) => Math.max(0, Math.round(Number(x) || 0));
+    const usage = { input_tokens: n(u.input_tokens), output_tokens: n(u.output_tokens), read_tokens: n(u.read_tokens), first_ms: n(u.first_ms), total_ms: n(u.total_ms) };
+    const rec = await finishTurn(s, bank, job.user_message_id, state ? `${text}\n\n${stateLine(state)}` : text, text, state, usage, 0, LOCAL);
+    if (job.kind === "end") { s.summary = text; s.ended_at = new Date().toISOString(); await saveSession(s, bank); }
+    await setJob(job.id, ["finishing"], { status: "done", partial: null, message_id: rec.id });
+  } catch (e) {
+    const { data: saved } = await admin.from("oral_messages").select("id").eq("session_id", s.id).eq("role", "assistant").gt("id", job.user_message_id).limit(1);
+    if (!saved?.length) await undoJob(job);   // the reply was not saved: give the student their words back
+    await setJob(job.id, ["finishing"], { status: "failed", partial: null });
+    throw e;
+  }
+  return json(200, { ok: true });
 }
 
 // The opening of a session is written, not generated: the bank's \\intro{...} (if any), then its \\levelcheck{...} question, or the site's
@@ -431,6 +631,16 @@ function sseResponse(run: (send: (o: unknown) => void) => Promise<void>) {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json(405, { error: "POST only" });
+  const workerKey = req.headers.get("x-worker-key");
+  if (workerKey) {   // the laptop program: its key is compared by fingerprint, and only a fingerprint is stored
+    try {
+      const { data } = await admin.from("oral_settings").select("value").eq("key", "worker_key_hash").maybeSingle();
+      const want = String(data?.value || "").trim().toLowerCase();
+      if (!/^[0-9a-f]{64}$/.test(want) || !sameText(await sha256(workerKey), want)) return json(401, { error: "unknown key" });
+      let b: any = {}; try { b = await req.json(); } catch { return json(400, { error: "bad json" }); }
+      return await workerAction(String(b.action || ""), b);
+    } catch (e) { console.error(e); return json(500, { error: (e as Error).message || String(e) }); }
+  }
   const auth = req.headers.get("Authorization") || "";
   if (!auth.startsWith("Bearer ")) return json(401, { error: "sign in first" });
   const userClient = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, { global: { headers: { Authorization: auth } }, auth: { persistSession: false } });
@@ -444,25 +654,56 @@ Deno.serve(async (req) => {
     if (action === "settings") {   // admin: effective settings, including the built-in defaults the owner may edit
       if (!isAdmin) return json(403, { error: "admins only" });
       const k = apiKey();
-      return json(200, { ...settings, models: Object.keys(MODELS), hasKey: !!k, keyShape: { length: k.length, prefix: k.slice(0, 11), hasWhitespace: /\s/.test(k) } });   // shape only, never the key
+      const { data: wk } = await admin.from("oral_settings").select("value").eq("key", "worker_key_hash").maybeSingle();
+      return json(200, { ...settings, models: [...Object.keys(MODELS), LOCAL], labels: LABELS, worker: { ...await worker(), key: String(wk?.value || "") }, hasKey: !!k, keyShape: { length: k.length, prefix: k.slice(0, 11), hasWhitespace: /\s/.test(k) } });   // shape only, never the key
     }
     if (action === "check-bank") {   // admin: parse a bank source without saving
       if (!isAdmin) return json(403, { error: "admins only" });
       try { const b = parseBank(String(body.source || "")); return json(200, { ok: true, title: b.title, problems: b.problems.length, openers: b.problems.filter((p) => p.opener).length, concepts: b.concepts, intro: !!b.intro, levelcheck: !!b.levelcheck, missing: b.problems.filter((p) => !p.prompt || !p.solution || !p.rubric).map((p) => p.pid) }); }
       catch (e) { return json(200, { ok: false, error: (e as Error).message }); }
     }
+    const access = await accessOf(user, isAdmin, settings);
+    if (!access.models.length && !["end", "cancel", "job", "report"].includes(action)) return json(200, { limit: "no-access" });   // a session that is already open can still be ended
+    const after = (s0: Session, bank: Bank) => async (send: (o: unknown) => void, job: any) => {   // the last thing the page gets when a local reply is finished or called off
+      const s = await loadSessionAny(s0.id), left = Math.max(0, settings.caps.turnsPerWeek - await weeklyTurns(s.user_id));
+      const { data: msg } = job?.message_id ? await admin.from("oral_messages").select("id, text").eq("id", job.message_id).maybeSingle() : { data: null };
+      send({ type: "done", cancelled: job?.status === "cancelled", message: msg, session: await clientSession(s, bank), remaining: left, warn: warnFor(settings, left), ...await menuFor(access, s.model) });
+    };
+    if (action === "models") return json(200, await menuFor(access, pickModel(access, body.model, null, settings.model)));   // is the laptop on?
+    if (action === "job") {   // picks up a reply that is still being written (the page was reloaded, or one request was not long enough)
+      const s = await loadSession(String(body.session_id || ""), user.id), bank = await loadBank(s.bank_id);
+      const job = body.job_id ? { id: Number(body.job_id) } : await openJob(s.id);
+      if (job) return relay(job.id, s.id, after(s, bank));
+      let out: any = null; await after(s, bank)((o) => { out = o; }, null);
+      return json(200, out);
+    }
+    if (action === "cancel") {   // stop waiting for the laptop: the message goes back into the student's box
+      const s = await loadSession(String(body.session_id || ""), user.id), bank = await loadBank(s.bank_id), job = await openJob(s.id);
+      const stopped = !!job && await setJob(job.id, ["queued", "running"], { status: "cancelled", partial: null });
+      const text = stopped ? await undoJob(job) : "";
+      return json(200, { cancelled: stopped, text, session: await clientSession(await loadSessionAny(s.id), bank) });
+    }
+    if (action === "warm") {   // the laptop reads the bank ahead while the student reads the opening, so the first reply is not the slow one
+      const s = await loadSession(String(body.session_id || ""), user.id);
+      if (s.ended_at || !access.models.includes(LOCAL) || !(await worker()).online || await openJob(s.id)) return json(200, { ok: false });
+      const { data: w } = await admin.from("oral_jobs").select("id").eq("session_id", s.id).eq("kind", "warm").in("status", ["queued", "running"]).limit(1);
+      if (!w?.length) { const { error } = await admin.from("oral_jobs").insert({ session_id: s.id, kind: "warm", prio: 2, status: "queued" }); if (error) throw error; }
+      return json(200, { ok: true });
+    }
     if (action === "resume") {   // reopen: the open session for this bank, if any, with no model call
       const bank = await loadBank(String(body.bank_id || ""));
       const { data } = await admin.from("oral_sessions").select("*").eq("user_id", user.id).eq("bank_id", bank.id).is("ended_at", null).order("started_at", { ascending: false }).limit(1).maybeSingle();
       const left = Math.max(0, settings.caps.turnsPerWeek - await weeklyTurns(user.id));
       const cs = data ? await clientSession(data as Session, bank) : null;
-      return json(200, { session: cs && cs.messages.some((m: any) => m.role === "assistant") ? cs : null, bank_title: bank.title, total: bank.problems.length, topics_total: bank.concepts.length, remaining: left, warn: warnFor(settings, left), limit: left <= 0 ? "limit" : null });
+      const waiting = data ? await openJob(data.id) : null;
+      return json(200, { session: cs && cs.messages.some((m: any) => m.role === "assistant") ? cs : null, job: waiting?.id || null, ...await menuFor(access, pickModel(access, null, data?.model || null, settings.model)), bank_title: bank.title, total: bank.problems.length, topics_total: bank.concepts.length, remaining: left, warn: warnFor(settings, left), limit: left <= 0 ? "limit" : null });
     }
     if (action === "start") {   // opens a session with the bank's written opening and the level question. No model call: the tutor first speaks when the student answers.
       const bank = await loadBank(String(body.bank_id || ""));
-      const cap = await checkCaps(user.id, settings.caps); if (cap.limit) return json(200, { limit: cap.limit });
-      if (!apiKey()) return json(500, { error: "no api key" });
-      const done = async (s: Session, text: string) => { const left = Math.max(0, settings.caps.turnsPerWeek - await weeklyTurns(user.id)); return json(200, { session: await clientSession(s, bank), message: { text }, remaining: left, warn: warnFor(settings, left) }); };
+      const model = pickModel(access, body.model, null, settings.model);
+      const cap = await checkCaps(user.id, settings.caps, model); if (cap.limit) return json(200, { limit: cap.limit, ...await menuFor(access, model) });
+      if (model !== LOCAL && !apiKey()) return json(500, { error: "no api key" });
+      const done = async (s: Session, text: string) => { const left = Math.max(0, settings.caps.turnsPerWeek - await weeklyTurns(user.id)); return json(200, { session: await clientSession(s, bank), message: { text }, remaining: left, warn: warnFor(settings, left), ...await menuFor(access, pickModel(access, body.model, s.model, settings.model)) }); };
       const { data: open } = await admin.from("oral_sessions").select("*").eq("user_id", user.id).eq("bank_id", bank.id).is("ended_at", null).order("started_at", { ascending: false }).limit(1).maybeSingle();
       if (open) {
         const { data: first } = await admin.from("oral_messages").select("text").eq("session_id", open.id).eq("role", "assistant").order("id").limit(1).maybeSingle();
@@ -472,7 +713,7 @@ Deno.serve(async (req) => {
         return done(s0, await openSession(s0, bank));
       }
       const { data: prev } = (body.fresh || !settings.carry_summary) ? { data: null } : await admin.from("oral_sessions").select("summary").eq("user_id", user.id).eq("bank_id", bank.id).not("summary", "is", null).order("ended_at", { ascending: false }).limit(1).maybeSingle();
-      const s: Session = { id: `s-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, user_id: user.id, bank_id: bank.id, lab_id: body.lab_id ? String(body.lab_id) : null, model: settings.model, effort: settings.effort, started_at: new Date().toISOString(), ended_at: null, target_difficulty: 2, served: {}, current_pid: null, bank_total: bank.problems.length, previous_summary: prev?.summary || null, summary: null, turns: 0, cost: 0 };
+      const s: Session = { id: `s-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, user_id: user.id, bank_id: bank.id, lab_id: body.lab_id ? String(body.lab_id) : null, model, effort: settings.effort, started_at: new Date().toISOString(), ended_at: null, target_difficulty: 2, served: {}, current_pid: null, bank_total: bank.problems.length, previous_summary: prev?.summary || null, summary: null, turns: 0, cost: 0 };
       s.concepts = conceptState(s, bank);
       let { error } = await admin.from("oral_sessions").insert(s);
       if (error && /concepts/.test(error.message)) { const { concepts: _c, ...rest } = s as any; ({ error } = await admin.from("oral_sessions").insert(rest)); }   // column not added yet
@@ -488,30 +729,46 @@ Deno.serve(async (req) => {
         s.ended_at = new Date().toISOString(); await saveSession(s, bank);
         return json(200, { session: await clientSession(s, bank), quiet: true });
       }
-      const cap = await checkCaps(user.id, settings.caps); if (cap.limit && action !== "end") return json(200, { limit: cap.limit });   // ending a session is always allowed
+      const model = pickModel(access, body.model, s.model, settings.model), local = model === LOCAL;   // undefined for an account that has lost its access: it may only end
+      const cap = await checkCaps(user.id, settings.caps, model); if (cap.limit && action !== "end") return json(200, { limit: cap.limit, ...await menuFor(access, model) });   // ending a session is always allowed
       const text = action === "end" ? "[The session is ending now. Write the summary for the student. Do not pose a new problem.]" : String(body.text || "").trim().slice(0, 4000);
       if (!text) return json(400, { error: "empty message" });
+      if (await openJob(s.id)) return json(409, { error: "a reply is still being written" });
+      if (action === "end" && (!model || (local && !(await worker()).online))) {   // nobody to write the summary: the session ends without one rather than staying open
+        s.ended_at = new Date().toISOString(); await saveSession(s, bank);
+        return json(200, { session: await clientSession(s, bank), ...await menuFor(access, s.model) });
+      }
+      s.model = model;
+      if (local) {
+        if (!(await worker()).online) return json(200, { offline: true, ...await menuFor(access, model) });   // nothing is saved; the page keeps the message in the box
+        return relay(await queueTurn(s, bank, [{ type: "text", text }], action === "end", action, access.prio), s.id, after(s, bank));
+      }
       return sseResponse(async (send) => {
         const rec = await runTurn(s, bank, settings, [{ type: "text", text }], action === "end", send);
         if (action === "end") { s.summary = rec.text; s.ended_at = new Date().toISOString(); await saveSession(s, bank); }
         const left = Math.max(0, settings.caps.turnsPerWeek - await weeklyTurns(user.id));
-        send({ type: "done", message: rec, session: await clientSession(s, bank), remaining: left, warn: warnFor(settings, left) });
+        send({ type: "done", message: rec, session: await clientSession(s, bank), remaining: left, warn: warnFor(settings, left), ...await menuFor(access, s.model) });
       });
     }
     if (action === "skip") {   // the student gives up the problem in play: code closes it as skipped (no difficulty change), the tutor is told and poses the next
       const s = await loadSession(String(body.session_id || ""), user.id);
       if (s.ended_at) return json(400, { error: "session has ended" });
       const bank = await loadBank(s.bank_id);
-      const cap = await checkCaps(user.id, settings.caps); if (cap.limit) return json(200, { limit: cap.limit });
+      const model = pickModel(access, body.model, s.model, settings.model), local = model === LOCAL;
+      const cap = await checkCaps(user.id, settings.caps, model); if (cap.limit) return json(200, { limit: cap.limit, ...await menuFor(access, model) });
+      if (await openJob(s.id)) return json(409, { error: "a reply is still being written" });
+      if (local && !(await worker()).online) return json(200, { offline: true, ...await menuFor(access, model) });
+      s.model = model;
       const pid = s.current_pid;
       if (!pid || !s.served[pid] || s.served[pid].status !== "open") return json(400, { error: "no open problem to skip" });
       s.served[pid].status = "skipped";
       const remaining = bank.problems.filter((p) => !s.served[p.pid]).length;
       const t = `[The student chose to skip problem ${pid}. Do not argue, scaffold or reveal it. Acknowledge in one short sentence and ${remaining ? "pose the next problem" : "tell them the bank is finished and suggest ending the session"}. Write prev=${pid}:skipped in the state line.]`;
+      if (local) return relay(await queueTurn(s, bank, [{ type: "text", text: t }], true, "skip", access.prio), s.id, after(s, bank));
       return sseResponse(async (send) => {
         const rec = await runTurn(s, bank, settings, [{ type: "text", text: t }], true, send);
         const left = Math.max(0, settings.caps.turnsPerWeek - await weeklyTurns(user.id));
-        send({ type: "done", message: rec, session: await clientSession(s, bank), remaining: left, warn: warnFor(settings, left) });
+        send({ type: "done", message: rec, session: await clientSession(s, bank), remaining: left, warn: warnFor(settings, left), ...await menuFor(access, s.model) });
       });
     }
     if (action === "report") {   // a student reports a faulty problem: stored with the session, and posted into their help thread for the lab so it reaches the Help panel and its email notice like a help question
