@@ -55,6 +55,8 @@ Testers and class codes go ahead of Google accounts in line (`prio`). While Glim
 
 **Reply style, every model** (owner, 2026-12-17: "There's something very positive about telling the student whether they did it correctly or incorrectly immediately"). The built-in prompt and reminder say: the verdict first, then what to change, then one question; never open by repeating the student; never the same question twice.
 
+**Formulas.** Banks may write `\ce{...}` without dollar signs; the page draws math only between them, and Glimmer sometimes copies a prompt exactly (found 2026-12-17). `dollars()` in `local.ts` adds the missing signs to replies from every model, to messages sent back to a page, and to what Glimmer reads.
+
 **The progress line.** Glimmer often leaves out the hidden state line. `resolveState` then recognises a newly posed problem by the first words of its question and, when a problem was open, asks Glimmer one question with a fixed choice of answers (credited, revealed, open) after the reply is already on the page. The line it works out is written into the stored `raw`, so the next model sees a normal transcript.
 
 **The laptop program's key.** `setup` makes it in `~/.config/ohschemlabs/glimmer.key` and prints its SHA-256 fingerprint, which the owner pastes on the Widgets tab (`oral_settings.worker_key_hash`). The site never has the key. It opens the `worker-*` actions only. Emptying the box shuts the computer out. The program logs times and token counts, never text, and Glimmer's own output is discarded. Commands: `setup`, `status`, `stop`, `start`. After changing the script run `start` again: the job runs a copy outside Dropbox.

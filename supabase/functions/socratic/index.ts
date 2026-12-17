@@ -14,7 +14,7 @@
 
 import Anthropic from "npm:@anthropic-ai/sdk";
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { LOCAL, LOCAL_LABEL, LOCAL_PARAMS, ONLINE_MS, localMessages, localReminder, localSystem, resolveState, sameText, sha256, stateLine, visible } from "./local.ts";
+import { LOCAL, LOCAL_LABEL, LOCAL_PARAMS, ONLINE_MS, dollars, localMessages, localReminder, localSystem, resolveState, sameText, sha256, stateLine, visible } from "./local.ts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -337,10 +337,10 @@ async function clientSession(s: Session, bank: Bank) {
   const msgs = await loadMessages(s.id);
   const served = Object.values(s.served) as any[], c = conceptState(s, bank);
   return {
-    id: s.id, bank_title: bank.title, ended: !!s.ended_at, summary: s.summary,
+    id: s.id, bank_title: bank.title, ended: !!s.ended_at, summary: s.summary && dollars(s.summary),
     progress: { posed: served.length, total: bank.problems.length, credited: served.filter((r) => r.status === "credited").length, revealed: served.filter((r) => r.status === "revealed").length, skipped: served.filter((r) => r.status === "skipped").length,
       topics: c.credited.length, topics_total: c.total, all_done: c.all_done },
-    messages: msgs.filter((m: any) => !m.hidden).map((m: any) => ({ id: m.id, role: m.role, text: m.role === "assistant" ? m.text : (m.blocks || []).filter((b: any) => b.type === "text").map((b: any) => b.text).join("\n") })),
+    messages: msgs.filter((m: any) => !m.hidden).map((m: any) => ({ id: m.id, role: m.role, text: m.role === "assistant" ? dollars(m.text) : (m.blocks || []).filter((b: any) => b.type === "text").map((b: any) => b.text).join("\n") })),
   };
 }
 
@@ -388,6 +388,7 @@ async function undoTurn(s: Session, userMessageId: number, hidden: boolean) {
 }
 // Saves a finished reply and moves the session on. Both kinds of model end here.
 async function finishTurn(s: Session, bank: Bank, userMessageId: number, raw: string, text: string, state: any, usage: any, cost: number, model: string) {
+  text = dollars(text);
   const { data: arow, error: aerr } = await admin.from("oral_messages").insert({ session_id: s.id, role: "assistant", blocks: [{ type: "text", text: raw }], raw, text, state, usage, cost, model }).select("id").single();
   if (aerr) throw aerr;
   applyState(s, bank, state);
@@ -540,7 +541,8 @@ async function workerAction(action: string, body: any): Promise<Response> {
       if (job && await setJob(job.id, ["queued"], { status: "running", beat_at: new Date().toISOString(), partial: null, read_pct: null })) {
         try {
           const settings = await loadSettings(), s = await loadSessionAny(job.session_id), bank = await loadBank(s.bank_id);
-          const messages = localMessages(localSystem(settings.system_prompt, bank), await localHistory(s.id), job.kind === "warm" ? null : localReminder(buildReminder(s, bank, settings.reminder, 12), s, bank));
+          const messages = localMessages(localSystem(settings.system_prompt, bank), await localHistory(s.id), job.kind === "warm" ? null : localReminder(buildReminder(s, bank, settings.reminder, 12), s, bank))
+            .map((m: any) => m.role !== "user" && typeof m.content === "string" ? { ...m, content: dollars(m.content) } : m);   // so the model sees formulas written the way it should write them
           return json(200, { job: { id: job.id, kind: job.kind, request: { ...LOCAL_PARAMS, ...(job.kind === "warm" ? { max_tokens: 1 } : {}), messages } } });
         } catch (e) {
           console.error("job", job.id, (e as Error).message);
@@ -558,7 +560,7 @@ async function workerAction(action: string, body: any): Promise<Response> {
   const now = new Date().toISOString();
   if (action === "worker-progress") {
     const patch: any = { beat_at: now };
-    if (typeof body.text === "string") patch.partial = visible(body.text);
+    if (typeof body.text === "string") patch.partial = dollars(visible(body.text).replace(/\\[a-z]*(\{[^}]*)?$/, ""));   // a formula still being written waits for its end
     if (Number.isFinite(body.read_pct)) patch.read_pct = Math.max(0, Math.min(100, Math.round(body.read_pct)));
     return json(200, { gone: !await setJob(job.id, ["running", "checking"], patch) });
   }

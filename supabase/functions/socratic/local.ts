@@ -95,6 +95,26 @@ export function resolveState(bank: B, s: S, student: string, text: string, own: 
 export function stateLine(state: any): string {
   return `<<state pid=${state.pid} status=${state.status} difficulty=${state.difficulty} flag=${state.flag || "none"}${state.level ? ` level=${state.level}` : ""}${state.prev?.pid ? ` prev=${state.prev.pid}:${state.prev.status}` : ""}>>`;
 }
+// Banks may write formulas as bare \ce{...} (BANK-FORMAT.md), and a model that copies a prompt word for word copies that too; the page draws
+// math only between dollar signs. This puts them around every \ce{...} or \pu{...} that is not already inside math or code.
+export function dollars(t: string): string {
+  if (!t || !/\\(ce|pu)\{/.test(t)) return t;
+  const skip = /\$\$[\s\S]*?\$\$|\$[^$\n]+\$|\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]|`[^`\n]+`/y, cmd = /\\(?:ce|pu)\{/y;
+  let out = "", i = 0;
+  while (i < t.length) {
+    skip.lastIndex = i; const m = skip.exec(t);
+    if (m) { out += m[0]; i += m[0].length; continue; }
+    cmd.lastIndex = i; const c = cmd.exec(t);
+    if (c) {
+      let j = i + c[0].length, depth = 1;
+      while (j < t.length && depth) { if (t[j] === "{") depth++; else if (t[j] === "}") depth--; j++; }
+      if (!depth) { out += "$" + t.slice(i, j) + "$"; i = j; continue; }   // still being written: left alone until the closing brace arrives
+    }
+    out += t[i++];
+  }
+  return out;
+}
+
 export const visible = (raw: string) => raw.replace(/\s*<<[\s\S]*$/, "").replace(/\s*<$/, "");   // what may be shown while the hidden line is still being written
 
 export async function sha256(s: string): Promise<string> {
