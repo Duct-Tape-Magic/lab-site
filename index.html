@@ -481,6 +481,11 @@
   .stats-table .acct-mark { display: inline-block; width: 1.1em; color: var(--muted); }
   .stats-table .acct-tools { margin-left: 0.75rem; white-space: nowrap; }
   .stats-table select.acct-select { width: auto; max-width: 12rem; font-size: 12px; padding: 0.15rem 0.3rem; }
+  .stats-table tr.stats-last > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }   /* the entries last opened from the Stats panel */
+  .lab-group { font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); margin: 0.7rem 0 0.1rem; }
+  .lab-group:first-child { margin-top: 0.1rem; }
+  .lab-line { display: flex; gap: 0.75rem; align-items: center; padding: 0.3rem 0; }
+  .lab-line.stats-last { box-shadow: inset 3px 0 0 var(--accent); padding-left: 0.6rem; }
   .cls-code { font-family: 'IBM Plex Mono', monospace; letter-spacing: 0.06em; font-size: 13px; }
   .cls-nick { width: 100%; background: transparent; border: none; border-bottom: 0.5px solid var(--rule); font-family: var(--font-body); font-size: 13px; color: var(--ink); padding: 0.2rem 0; }
   .cls-nick:focus { outline: none; border-bottom-color: var(--rule-strong); }
@@ -3663,10 +3668,12 @@ function acctPickerBind(box, st, attr, onChange) {
 }
 // Folder tools, used from the Users panel. Every one of them changes filing only.
 let acctOpen = new Set();   // which folders ('f:<id>') and classes ('c:<id>') are unfolded in the Users panel; kept only while the page is open
-function acctApplyFold() {
-  document.querySelectorAll('#users-body tr[data-anc]').forEach(tr => { tr.style.display = tr.dataset.anc.split(' ').filter(Boolean).some(k => !acctOpen.has(k)) ? 'none' : ''; });
-  document.querySelectorAll('#users-body tr[data-key]').forEach(tr => { const m = tr.querySelector('.acct-mark'); if (m) m.textContent = acctOpen.has(tr.dataset.key) ? '▾' : '▸'; });
+// Rows of a foldable table: data-key names a row that folds, data-anc lists the keys a row sits under (it shows only when all are open).
+function foldApply(root, open) {
+  document.querySelectorAll(root + ' tr[data-anc]').forEach(tr => { tr.style.display = tr.dataset.anc.split(' ').filter(Boolean).some(k => !open.has(k)) ? 'none' : ''; });
+  document.querySelectorAll(root + ' tr[data-key]').forEach(tr => { const m = tr.querySelector('.acct-mark'); if (m) m.textContent = open.has(tr.dataset.key) ? '▾' : '▸'; });
 }
+function acctApplyFold() { foldApply('#users-body', acctOpen); }
 function acctToggle(key) {
   acctOpen.has(key) ? acctOpen.delete(key) : acctOpen.add(key); acctApplyFold();
   if (key.startsWith('c:') && acctOpen.has(key)) openClass(key.slice(2));   // a class loads its seats when it is unfolded
@@ -4312,7 +4319,7 @@ async function renderUsers(reload) {
   const accountRows = (s, anc, d) => {
     const es = byUser[s.user_id] || []; const last = es.length ? es.map(e => e.updated_at).sort().pop() : null;
     return `<tr class="stats-row" data-anc="${anc}" onclick="showStudentLabs('${s.user_id}')"><td style="${pad(d)}">${escapeHTML(s.full_name || '')}</td><td style="white-space:nowrap;">${escapeHTML(s.email || '')}</td><td>${escapeHTML(formatDate(s.created_at))}</td><td>${es.length}</td><td>${last ? escapeHTML(formatDate(last)) : '—'}</td><td>${folderSelect('user', s.user_id, acct.userFolder.get(s.user_id))}</td></tr>
-      <tr id="studentlabs-${s.user_id}" data-anc="${anc}" hidden><td colspan="6" style="${pad(d + 1)}">${es.length ? es.map(e => `<div style="display:flex; gap:0.75rem; align-items:center; padding:0.3rem 0;"><span style="flex:1;">${escapeHTML(labTitle(e.lab_id))}</span><span class="hint" style="margin:0;">${escapeHTML(formatDate(e.updated_at))}</span><button type="button" class="btn-small" onclick="event.stopPropagation(); reviewEntries('${s.user_id}', '${e.lab_id}')">View entries</button></div>`).join('') : '<span class="hint">No saved entries yet.</span>'}
+      <tr id="studentlabs-${s.user_id}" data-anc="${anc}" hidden><td colspan="6" style="${pad(d + 1)}">${es.length ? entryLabsHTML(es, s.user_id) : '<span class="hint">No saved entries yet.</span>'}
         <div style="margin-top:0.5rem; display:flex; gap:0.5rem;"><button type="button" class="btn-small" onclick="event.stopPropagation(); openNoteModal('${s.user_id}')">Message…</button><button type="button" class="btn-small" onclick="event.stopPropagation(); makeAdminFromRow('${jsAttr(s.email || '')}')">Make admin</button></div></td></tr>`;
   };
   const classBlock = (c, anc, d) => {
@@ -4395,7 +4402,7 @@ async function openClass(id) {
 async function showSeatLabs(uid) {
   const row = $('seatlabs-' + uid); if (!row) return; row.hidden = !row.hidden; if (row.hidden) return;
   const { data, error } = await sb.from('lab_entries').select('lab_id, updated_at').eq('user_id', uid).order('updated_at', { ascending: false });
-  row.firstElementChild.innerHTML = error ? `<span class="lt-error">${escapeHTML(error.message)}</span>` : (data || []).map(e => `<div style="display:flex; gap:0.75rem; align-items:center; padding:0.3rem 0;"><span style="flex:1;">${escapeHTML(labTitle(e.lab_id))}</span><span class="hint" style="margin:0;">${escapeHTML(formatDate(e.updated_at))}</span><button type="button" class="btn-small" onclick="reviewSeatEntries('${uid}', '${e.lab_id}')">View entries</button></div>`).join('') || '<span class="hint">No entries.</span>';
+  row.firstElementChild.innerHTML = error ? `<span class="lt-error">${escapeHTML(error.message)}</span>` : entryLabsHTML(data || [], uid, 'reviewSeatEntries') || '<span class="hint">No entries.</span>';
 }
 async function reviewSeatEntries(uid, labId) {
   const { data, error } = await sb.from('lab_entries').select('data, updated_at').eq('user_id', uid).eq('lab_id', labId).maybeSingle();
@@ -4491,13 +4498,19 @@ $('admin-email').addEventListener('keydown', e => { if (e.key === 'Enter') addAd
    STATS PANEL (admin): activity and results (the list of accounts is the Users panel)
    ============================================================ */
 let statsRange = 30, statsTab = 'overview', statsCache = {}, statsReq = 0;
+// What Results was last showing. Kept while the page stays open (statsCache is emptied every time the panel opens), so that coming
+// back from a student's entries lands on the same list at the same place (owner, 2026-12-18: "I wish the stats page would hold in
+// memory that I was looking at the list of student entries for the lab that I was just looking at"). by: 'lab' | 'user';
+// open: the unfolded groups ('g:…') and accounts ('u:<id>') of the By student list; last: the entries last opened from here
+// (that row is marked); scroll: how far down the panel was then, put back by the next draw of Results.
+let statsView = { by: 'lab', lab: '', open: new Set(), filter: '', last: null, scroll: null };
 async function openStatsModal() {
   openModal('stats-modal');
   statsCache = {};
   switchStatsTab(statsTab);
 }
 function switchStatsTab(tab) {
-  if (tab !== 'results') tab = 'overview';
+  if (tab !== 'results') { tab = 'overview'; statsView.scroll = null; }
   statsTab = tab;
   document.querySelectorAll('#stats-tabs .design-tab').forEach(t => t.classList.toggle('active', t.dataset.tab === tab));
   const body = $('stats-body'); body.innerHTML = '<p style="color:var(--muted);">Loading…</p>';
@@ -4506,6 +4519,38 @@ function switchStatsTab(tab) {
 }
 function setStatsRange(n) { statsRange = n; statsCache = {}; switchStatsTab('overview'); }
 function labTitle(id) { const l = state.labs.find(x => x.id === id); return l ? l.title : id; }
+// Every list of labs an admin picks from is laid out the way the site is filed (owner, 2026-12-18: "Whenever you show a list of all
+// the labs, please have it break down by folder… use that folder structure"): labs at the top level first, then each folder and the
+// folders inside it, in the site's own order. ids: which labs (any iterable), or nothing for all of them. Returns [{ path, labs }];
+// an id that is no longer a lab comes last, under "No longer on the site" (gone: true, its title is the id).
+function labsByFolder(ids) {
+  const want = ids ? new Set([...ids].filter(Boolean)) : null, out = [], seen = new Set(), known = new Set(state.folders.map(f => f.id));
+  const ord = (a, b) => ((a.sort_order || 0) - (b.sort_order || 0)) || String(a.title || a.name || '').localeCompare(String(b.title || b.name || ''), undefined, { numeric: true });
+  const home = id => (id && known.has(id) ? id : null);   // a folder that no longer exists counts as the top level
+  const walk = (fid, path) => {
+    const labs = state.labs.filter(l => home(l.folder_id) === fid && (!want || want.has(l.id))).sort(ord);
+    if (labs.length) { out.push({ path, labs }); labs.forEach(l => seen.add(l.id)); }
+    state.folders.filter(f => home(f.parent_id) === fid).sort(ord).forEach(f => walk(f.id, path ? path + ' / ' + f.name : f.name));
+  };
+  walk(null, '');
+  const lost = state.labs.filter(l => !seen.has(l.id) && (!want || want.has(l.id))).sort(ord);   // filed under folders that lead back to themselves
+  if (lost.length) { if (out[0] && !out[0].path) out[0].labs.push(...lost); else out.unshift({ path: '', labs: lost }); }
+  const gone = want ? [...want].filter(id => !state.labs.some(l => l.id === id)) : [];
+  if (gone.length) out.push({ path: 'No longer on the site', gone: true, labs: gone.map(id => ({ id, title: id })) });
+  return out;
+}
+function labGroupName(g) { return g.path || 'Top level'; }
+function labGroupHeads(groups) { return groups.length > 1 || !!(groups[0] && groups[0].path); }   // labs that are all at the top level need no heading
+function labOptionsHTML(ids, selected) {   // the options of a lab menu, one group per folder
+  const groups = labsByFolder(ids), opt = l => `<option value="${escapeHTML(l.id)}" ${l.id === selected ? 'selected' : ''}>${escapeHTML(l.title)}</option>`;
+  return labGroupHeads(groups) ? groups.map(g => `<optgroup label="${escapeHTML(labGroupName(g))}">${g.labs.map(opt).join('')}</optgroup>`).join('') : groups.map(g => g.labs.map(opt).join('')).join('');
+}
+// One account's labs with saved entries: folder headings, then a line per lab with when it was last saved and View entries.
+// es: [{ lab_id, updated_at }] (times only); fn: the function View entries calls with (account id, lab id).
+function entryLabsHTML(es, uid, fn = 'reviewEntries') {
+  const by = new Map(es.map(e => [e.lab_id, e])), groups = labsByFolder(by.keys()), heads = labGroupHeads(groups), last = statsView.last;
+  return groups.map(g => (heads ? `<div class="lab-group">${escapeHTML(labGroupName(g))}</div>` : '') + g.labs.map(l => `<div class="lab-line${last && last.user === uid && last.lab === l.id ? ' stats-last' : ''}"><span style="flex:1;">${escapeHTML(l.title)}</span><span class="hint" style="margin:0;">${escapeHTML(formatDate(by.get(l.id).updated_at))}</span><button type="button" class="btn-small" onclick="event.stopPropagation(); ${fn}('${jsAttr(uid)}', '${jsAttr(l.id)}')">View entries</button></div>`).join('')).join('');
+}
 function fmtDay(d) { try { return new Date(d + 'T00:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); } catch (e) { return d; } }
 function fmtDayLong(d) { try { return new Date(d + 'T00:00:00').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }); } catch (e) { return d; } }
 function statsAxisMax(v) { if (v <= 2) return 2; const p = Math.pow(10, Math.floor(Math.log10(v))); for (const m of [1, 2, 4, 6, 8, 10]) if (v <= m * p && m * p > 1) return m * p; return 10 * p; }   // an even top, so the middle line is a whole number
@@ -4548,6 +4593,7 @@ async function renderStatsOverview(req) {
   const removed = summary.removed > 0 ? ` Students includes ${summary.removed} account${summary.removed === 1 ? '' : 's'} that ${summary.removed === 1 ? 'has' : 'have'} since been removed.` : '';
   const perLab = {};
   if (Array.isArray(labDaily)) labDaily.forEach(r => { (perLab[r.lab_id] = perLab[r.lab_id] || []).push(r); });
+  const topBy = Object.fromEntries((top || []).map(r => [r.lab_id, r])), labGroups = labsByFolder((top || []).map(r => r.lab_id)), labHeads = labGroupHeads(labGroups);
   if (req !== undefined && req !== statsReq) return;
   body.innerHTML = `
     <div class="lt-toolbar" style="margin-bottom:1rem;">${[7, 30, 90].map(d => `<button type="button" class="btn-small ${statsRange === d ? 'active' : ''}" onclick="setStatsRange(${d})">Last ${d} days</button>`).join('')}<span class="hint" style="margin:0 0 0 auto;">${first ? `${escapeHTML(fmtDay(first))} to ${escapeHTML(fmtDay(lastDay))} (today), ${days.length} days` : ''}</span></div>
@@ -4558,9 +4604,9 @@ async function renderStatsOverview(req) {
     <p class="text-group-label" style="margin:1.25rem 0 0.5rem;">Students per day</p>
     ${barChart(days, 'visitors', 'student', 'students')}
     <p class="text-group-label" style="margin:1.5rem 0 0.5rem;">Per lab (click a lab for the day-by-day numbers)</p>
-    ${(top || []).length ? `<table class="stats-table"><thead><tr><th>Lab</th><th>Views</th><th>Students</th><th>Downloads</th><th>Prints</th></tr></thead><tbody>${(top || []).map(r => `
-      <tr class="stats-row" onclick="toggleLabDays('${jsAttr(r.lab_id)}')"><td>${escapeHTML(labTitle(r.lab_id))}</td><td>${r.views}</td><td>${r.visitors}</td><td>${r.downloads}</td><td>${r.prints ?? 0}</td></tr>
-      <tr id="labdays-${escapeHTML(r.lab_id)}" hidden><td colspan="5">${perLab[r.lab_id] ? `<table class="stats-table inner"><thead><tr><th>Day</th><th>Views</th><th>Students</th></tr></thead><tbody>${perLab[r.lab_id].slice().reverse().map(d => `<tr><td>${escapeHTML(fmtDayLong(d.day))}</td><td>${d.views}</td><td>${d.visitors}</td></tr>`).join('')}</tbody></table>` : `<span class="hint">${labDaily && labDaily.error ? 'The day-by-day numbers could not be loaded.' : 'No data.'}</span>`}</td></tr>`).join('')}</tbody></table>` : `<div class="empty-state" style="padding:1.5rem;">No lab activity in this period.</div>`}
+    ${(top || []).length ? `<table class="stats-table"><thead><tr><th>Lab</th><th>Views</th><th>Students</th><th>Downloads</th><th>Prints</th></tr></thead><tbody>${labGroups.map(g => (labHeads ? `<tr class="acct-head"><td colspan="5" style="cursor:default;">${escapeHTML(labGroupName(g))}</td></tr>` : '') + g.labs.map(l => { const r = topBy[l.id]; return `
+      <tr class="stats-row" onclick="toggleLabDays('${jsAttr(r.lab_id)}')"><td>${escapeHTML(l.title)}</td><td>${r.views}</td><td>${r.visitors}</td><td>${r.downloads}</td><td>${r.prints ?? 0}</td></tr>
+      <tr id="labdays-${escapeHTML(r.lab_id)}" hidden><td colspan="5">${perLab[r.lab_id] ? `<table class="stats-table inner"><thead><tr><th>Day</th><th>Views</th><th>Students</th></tr></thead><tbody>${perLab[r.lab_id].slice().reverse().map(d => `<tr><td>${escapeHTML(fmtDayLong(d.day))}</td><td>${d.views}</td><td>${d.visitors}</td></tr>`).join('')}</tbody></table>` : `<span class="hint">${labDaily && labDaily.error ? 'The day-by-day numbers could not be loaded.' : 'No data.'}</span>`}</td></tr>`; }).join('')).join('')}</tbody></table>` : `<div class="empty-state" style="padding:1.5rem;">No lab activity in this period.</div>`}
     <p class="hint" style="margin-top:1rem;">A lab view is one student opening one lab on one day, however many times they open it. Students is the number of accounts that opened, downloaded from or printed a lab. Days change at midnight Pacific time. Only signed-in students are counted: visitors without an account, and your own admin visits, are never recorded.${escapeHTML(removed)}</p>`;
 }
 function toggleLabDays(id) { const el = $('labdays-' + id); if (el) el.hidden = !el.hidden; }
@@ -4574,42 +4620,90 @@ async function loadStudentsAndEntries() {
   return statsCache;
 }
 function showStudentLabs(uid) { const el = $('studentlabs-' + uid); if (el) el.hidden = !el.hidden; }
+function statsSetBy(by) { statsView.by = by === 'user' ? 'user' : 'lab'; statsView.scroll = null; switchStatsTab('results'); }
+function statsSetLab(id) { statsView.lab = id; statsView.scroll = null; switchStatsTab('results'); }
+function statsToggle(key) { const o = statsView.open; o.has(key) ? o.delete(key) : o.add(key); foldApply('#stats-body', o); }
+// Results, two ways in (owner, 2026-12-18: "I want to be able to look through all the users and find students' entries by user"):
+// By lab lists the accounts with entries on one lab; By student lists every account with entries, each unfolding to its labs.
 async function renderStatsResults(req) {
   const body = $('stats-body'); const [{ students, entries, classes }] = await Promise.all([loadStudentsAndEntries(), loadAccountFolders()]);
-  const labIds = [...new Set(entries.map(e => e.lab_id))].filter(id => state.labs.some(l => l.id === id)).sort((a, b) => String(labTitle(a)).localeCompare(String(labTitle(b)), undefined, { numeric: true }));
-  const current = statsCache.resultsLab || labIds[0];
-  const rows = entries.filter(e => e.lab_id === current);
+  const onSite = new Set(state.labs.map(l => l.id)), live = entries.filter(e => onSite.has(e.lab_id));
   const byUser = Object.fromEntries(students.map(s => [s.user_id, s]));
   if (!statsCache.adminIds) { statsCache.adminIds = new Set(); try { (await rpc('list_admins')).forEach(a => statsCache.adminIds.add(a.user_id)); } catch (e) { /* admins then list with the other accounts */ } }
-  const adminIds = statsCache.adminIds, nAdmin = rows.filter(e => adminIds.has(e.user_id)).length, nStud = rows.length - nAdmin;   // an admin's own entries sync too (2026-11-23)
+  const adminIds = statsCache.adminIds, v = statsView;   // an admin's own entries sync too (2026-11-23)
   if (req !== undefined && req !== statsReq) return;
-  const rowHTML = e => { const s = byUser[e.user_id] || {}; return `<tr><td>${escapeHTML(s.full_name || (s.user_id ? '' : 'Account not in the list'))}</td><td>${escapeHTML(s.email || '')}</td><td>${escapeHTML(formatDate(e.updated_at))}</td><td style="white-space:nowrap;"><button type="button" class="btn-small" onclick="reviewEntries('${e.user_id}', '${current}')">View entries</button> <button type="button" class="btn-small" onclick="openNoteModal('${e.user_id}', '${current}')">Message…</button></td></tr>`; };
-  let tbody;
-  {   // grouped the way the accounts are filed: folder path, then class; within a class by seat number, otherwise by name
-    const className = Object.fromEntries((classes || []).map(c => [c.id, c.name]));
-    const groupOf = e => { if (adminIds.has(e.user_id)) return 'Admins'; const s = byUser[e.user_id] || {}; const fid = s.seat ? acct.classFolder.get(s.class_id) : acct.userFolder.get(s.user_id); return [fid ? acctPath(fid) : '', s.seat ? (className[s.class_id] || '') : ''].filter(Boolean).join(' / '); };
-    const tagged = rows.map(e => ({ e, g: groupOf(e), s: byUser[e.user_id] || {}, adm: adminIds.has(e.user_id) })).sort((a, b) => (a.adm - b.adm) || (!a.g - !b.g) || a.g.localeCompare(b.g) || ((a.s.seat_no || 0) - (b.s.seat_no || 0)) || String(a.s.full_name || '').localeCompare(String(b.s.full_name || '')));
-    let last = null; tbody = tagged.map(t => { const head = t.g !== last ? `<tr class="acct-head"><td colspan="4" style="cursor:default;">${escapeHTML(t.g || (acct.folders.length ? 'Not in a folder' : 'Google accounts'))}</td></tr>` : ''; last = t.g; return head + rowHTML(t.e); }).join('');
+  // grouped the way the accounts are filed: folder path, then class; within a class by seat number, otherwise by name; admins last
+  const className = Object.fromEntries((classes || []).map(c => [c.id, c.name]));
+  const groupOf = uid => { if (adminIds.has(uid)) return 'Admins'; const s = byUser[uid] || {}; const fid = s.seat ? acct.classFolder.get(s.class_id) : acct.userFolder.get(s.user_id); return [fid ? acctPath(fid) : '', s.seat ? (className[s.class_id] || '') : ''].filter(Boolean).join(' / '); };
+  const tag = uid => ({ uid, g: groupOf(uid), s: byUser[uid] || {}, adm: adminIds.has(uid) });
+  const filed = (a, b) => (a.adm - b.adm) || (!a.g - !b.g) || a.g.localeCompare(b.g) || ((a.s.seat_no || 0) - (b.s.seat_no || 0)) || String(a.s.full_name || '').localeCompare(String(b.s.full_name || ''));
+  const people = n => `${n} student${n === 1 ? '' : 's'} with entries`, admins = n => n ? `, and ${n} admin${n === 1 ? '' : 's'}` : '';
+  const switcher = `<div class="lt-toolbar" style="margin-bottom:1rem;"><button type="button" class="btn-small ${v.by === 'lab' ? 'active' : ''}" onclick="statsSetBy('lab')">By lab</button><button type="button" class="btn-small ${v.by === 'user' ? 'active' : ''}" onclick="statsSetBy('user')">By student</button></div>`;
+  const hint = `<p class="hint" style="margin-top:1rem;">"View entries" opens the lab filled in with that student's answers and photos, read-only; Exit there brings you back to this list. The entries you opened last are marked with a line on the left.${v.by === 'user' ? '' : ' The CSV export holds the written entries only.'}</p>`;
+  if (v.by === 'user') {
+    const per = new Map(); live.forEach(e => { if (!per.has(e.user_id)) per.set(e.user_id, []); per.get(e.user_id).push(e); });
+    const list = statsCache.userList = [...per].map(([uid, es]) => ({ ...tag(uid), es, last: es.map(e => e.updated_at).sort().pop() })).sort(filed);
+    const nAdmin = list.filter(u => u.adm).length, none = students.filter(s => !per.has(s.user_id) && !adminIds.has(s.user_id)).length;
+    body.innerHTML = switcher + `
+      <div class="lt-toolbar" style="margin-bottom:1rem;"><input type="text" id="stats-user-filter" placeholder="Find by name, email, class or folder…" oninput="statsView.filter = this.value; statsDrawUsers()" style="flex:1; min-width:11rem; max-width:24rem; width:auto; padding:0.35rem 0.5rem; border:0.5px solid var(--rule-strong); background:transparent; font-family:var(--font-body); font-size:13px; color:var(--ink);"/>
+      <span class="hint" style="margin:0 0 0 auto;">${people(list.length - nAdmin)}${admins(nAdmin)}${none ? ` · ${none} account${none === 1 ? ' has' : 's have'} saved nothing yet` : ''}</span></div>
+      <div id="stats-users"></div>` + hint;
+    $('stats-user-filter').value = v.filter;
+    statsDrawUsers();
+  } else {
+    const order = labsByFolder(live.map(e => e.lab_id)).flatMap(g => g.labs.map(l => l.id));
+    const current = v.lab = order.includes(v.lab) ? v.lab : (order[0] || '');
+    const tagged = live.filter(e => e.lab_id === current).map(e => ({ ...tag(e.user_id), e })).sort(filed), nAdmin = tagged.filter(t => t.adm).length;
+    const rowHTML = t => `<tr${v.last && v.last.user === t.uid && v.last.lab === current ? ' class="stats-last"' : ''}><td>${escapeHTML(t.s.full_name || (t.s.user_id ? '' : 'Account not in the list'))}</td><td>${escapeHTML(t.s.email || '')}</td><td>${escapeHTML(formatDate(t.e.updated_at))}</td><td style="white-space:nowrap;"><button type="button" class="btn-small" onclick="reviewEntries('${jsAttr(t.uid)}', '${jsAttr(current)}')">View entries</button> <button type="button" class="btn-small" onclick="openNoteModal('${jsAttr(t.uid)}', '${jsAttr(current)}')">Message…</button></td></tr>`;
+    let last = null; const tbody = tagged.map(t => { const head = t.g !== last ? `<tr class="acct-head"><td colspan="4" style="cursor:default;">${escapeHTML(t.g || (acct.folders.length ? 'Not in a folder' : 'Google accounts'))}</td></tr>` : ''; last = t.g; return head + rowHTML(t); }).join('');
+    body.innerHTML = switcher + `
+      <div class="form-row"><label>Lab</label><select id="stats-lab" onchange="statsSetLab(this.value)">${order.length ? labOptionsHTML(order, current) : '<option value="">No entries saved yet</option>'}</select></div>
+      ${current ? `<div class="lt-toolbar" style="margin-bottom:1rem;"><span class="hint" style="margin:0;">${people(tagged.length - nAdmin)}${admins(nAdmin)}</span><button type="button" class="btn-small" style="margin-left:auto;" onclick="exportLabEntriesCsv('${jsAttr(current)}')">Export all entries (CSV)</button></div>
+      <table class="stats-table"><thead><tr><th>Student</th><th>Email</th><th>Last saved</th><th></th></tr></thead><tbody>${tbody}</tbody></table>` : ''}` + hint;
   }
-  body.innerHTML = `
-    <div class="form-row"><label>Lab</label><select id="stats-lab" onchange="statsCache.resultsLab = this.value; switchStatsTab('results')">${labIds.length ? labIds.map(id => `<option value="${id}" ${id === current ? 'selected' : ''}>${escapeHTML(labTitle(id))}</option>`).join('') : '<option value="">No entries saved yet</option>'}</select></div>
-    ${current ? `<div class="lt-toolbar" style="margin-bottom:1rem;"><span class="hint" style="margin:0;">${nStud} student${nStud === 1 ? '' : 's'} with entries${nAdmin ? `, and ${nAdmin} admin${nAdmin === 1 ? '' : 's'}` : ''}</span><button type="button" class="btn-small" style="margin-left:auto;" onclick="exportLabEntriesCsv('${current}')">Export all entries (CSV)</button></div>
-    <table class="stats-table"><thead><tr><th>Student</th><th>Email</th><th>Last saved</th><th></th></tr></thead><tbody>${tbody}</tbody></table>` : ''}
-    <p class="hint" style="margin-top:1rem;">"View entries" opens the lab filled in with that student's answers and photos, read-only. The CSV export holds the written entries only.</p>`;
+  if (v.scroll != null) { $('stats-modal').querySelector('.modal').scrollTop = v.scroll; v.scroll = null; }   // back from a student's entries: the same place in the list
+}
+// The By student list, drawn from what renderStatsResults worked out (the filter box sits outside it, so typing keeps its place).
+// Groups start folded, as in the Users panel; while a filter is typed the matches are listed with every group open.
+function statsDrawUsers() {
+  const box = $('stats-users'), list = statsCache.userList; if (!box || !list) return;
+  const v = statsView, f = v.filter.trim().toLowerCase(), unfiled = acct.folders.length ? 'Not in a folder' : 'Google accounts';
+  const nameOf = u => u.s.full_name || (u.s.user_id ? '' : 'Account not in the list');
+  const shown = f ? list.filter(u => [nameOf(u), u.s.email || '', u.g || unfiled].join(' ').toLowerCase().includes(f)) : list;
+  if (!shown.length) { box.innerHTML = `<div class="empty-state" style="padding:1.5rem;">${list.length ? 'No matches.' : 'No entries saved yet.'}</div>`; return; }
+  const size = {}; shown.forEach(u => { size[u.g] = (size[u.g] || 0) + 1; });
+  const gKey = g => 'g:' + encodeURIComponent(g);   // no spaces: data-anc is a space-separated list
+  if (!f && Object.keys(size).length === 1) v.open.add(gKey(shown[0].g));   // a single group has nothing to fold away
+  let last = null;
+  const rows = shown.map(u => {
+    const gk = gKey(u.g), uk = 'u:' + u.uid, anc = f ? '' : gk, n = size[u.g];
+    const head = u.g !== last ? `<tr class="acct-head"${f ? '' : ` data-key="${escapeHTML(gk)}" onclick="statsToggle(this.dataset.key)"`}><td colspan="4"${f ? ' style="cursor:default;"' : ''}>${f ? '' : '<span class="acct-mark"></span>'}${escapeHTML(u.g || unfiled)} <span class="hint" style="margin:0;">${n} account${n === 1 ? '' : 's'}</span></td></tr>` : '';
+    last = u.g;
+    return head + `<tr class="stats-row${v.last && v.last.user === u.uid ? ' stats-last' : ''}" data-key="${escapeHTML(uk)}" data-anc="${escapeHTML(anc)}" onclick="statsToggle(this.dataset.key)"><td><span class="acct-mark"></span>${escapeHTML(nameOf(u))}</td><td>${escapeHTML(u.s.email || '')}</td><td>${u.es.length}</td><td>${escapeHTML(formatDate(u.last))}</td></tr>
+      <tr data-anc="${escapeHTML((anc + ' ' + uk).trim())}"><td colspan="4" style="padding-left:1.9rem;">${entryLabsHTML(u.es, u.uid)}<div style="margin-top:0.5rem;"><button type="button" class="btn-small" onclick="openNoteModal('${jsAttr(u.uid)}')">Message…</button></div></td></tr>`;
+  }).join('');
+  box.innerHTML = `<div style="overflow-x:auto;"><table class="stats-table"><thead><tr><th>Student</th><th>Email</th><th>Labs with entries</th><th>Last saved</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  foldApply('#stats-body', v.open);
 }
 async function reviewEntries(userId, labId, fromMove) {
   moveSt.returning = false;
+  const panel = $('stats-modal'), fromStats = !fromMove && panel.classList.contains('open'), at = fromStats ? panel.querySelector('.modal').scrollTop : null;
   const { data, error } = await sb.from('lab_entries').select('data, updated_at').eq('user_id', userId).eq('lab_id', labId).maybeSingle();
   if (error || !data) { toast('Could not load those entries', true); return; }
   if (fromMove) { moveSt.returning = true; closeModal('move-modal'); }   // Exit brings the admin back to the list, ticks kept
+  if (fromStats) { statsView.last = { user: userId, lab: labId }; statsView.scroll = at; }   // Exit brings the admin back to that Stats list, at the same place
   const { students } = await loadStudentsAndEntries();
   const s = students.find(x => x.user_id === userId) || {};
-  state.reviewing = { lab_id: labId, user_id: userId, name: s.full_name || s.email || 'student', data: data.data || {}, updated_at: data.updated_at };
+  state.reviewing = { lab_id: labId, user_id: userId, name: s.full_name || s.email || 'student', data: data.data || {}, updated_at: data.updated_at, from: fromStats ? 'stats' : null };
   closeModal('stats-modal'); closeModal('users-modal');
   const lab = state.labs.find(l => l.id === labId);
   if (lab) navigate('#/lab/' + encodeURIComponent(lab.slug));
 }
-function exitReview() { const back = moveSt.returning; moveSt.returning = false; state.reviewing = null; render(); if (back && isAdmin()) openMoveModal(true); }
+function exitReview() {
+  const back = moveSt.returning, stats = !!(state.reviewing && state.reviewing.from === 'stats'); moveSt.returning = false; state.reviewing = null; render();
+  if (!isAdmin()) return;
+  if (back) openMoveModal(true); else if (stats) openStatsModal();   // back to the list the entries were opened from
+}
 function csvEscape(v) { let s = v == null ? '' : String(v); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;   /* a leading =,+,-,@ would run as a formula in Excel/Sheets */ return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }
 function downloadCsv(name, rows) {
   const csv = rows.map(r => r.map(csvEscape).join(',')).join('\n');
@@ -4694,7 +4788,8 @@ async function moveLoad() {
       return { lab_id: id, from: fr ? fr.updated_at : null, to: to ? to.updated_at : null, fromPhotos, toPhotos };
     }));
     if (req !== st.req) return;
-    rows.sort((a, b) => String(labTitle(a.lab_id)).localeCompare(String(labTitle(b.lab_id)), undefined, { numeric: true }));
+    const place = new Map(); labsByFolder(ids).forEach(g => g.labs.forEach(l => place.set(l.id, { n: place.size, group: labGroupName(g) })));
+    rows.forEach(r => { r.group = (place.get(r.lab_id) || {}).group || ''; }); rows.sort((a, b) => (place.get(a.lab_id) || {}).n - (place.get(b.lab_id) || {}).n);
     st.rows = rows; st.ticks = new Set([...st.ticks].filter(id => rows.some(r => r.lab_id === id && r.from)));
     moveRender();
   } catch (e) { if (req === st.req) body.innerHTML = `<div class="lt-error">${escapeHTML(e.message || String(e))}</div>`; }
@@ -4708,13 +4803,14 @@ function moveRender() {
     ? `saved ${escapeHTML(formatDate(saved))}${photos.length ? ` · ${photos.length} photo${photos.length === 1 ? '' : 's'}` : ''}${known(r.lab_id) ? ` <button type="button" class="btn-small" style="margin-left:0.5rem;" ${st.busy ? 'disabled' : ''} onclick="reviewEntries('${jsAttr(uid)}', '${jsAttr(r.lab_id)}', true)">View</button>` : ''}`
     : '<span class="hint" style="margin:0;">none</span>';
   const movable = rows.filter(r => r.from), n = movable.filter(r => st.ticks.has(r.lab_id)).length;
+  const heads = new Set(rows.map(r => r.group)).size > 1 || rows.some(r => r.group && r.group !== 'Top level');   // folder headings, unless every lab is at the top level
   body.innerHTML = note + `
     <div class="lt-toolbar" style="margin-bottom:0.75rem;">
       <span class="hint" style="margin:0;">${n} of ${movable.length} lab${movable.length === 1 ? '' : 's'} ticked</span>
       <button type="button" class="btn-small" style="margin-left:auto;" onclick="moveTickAll(true)" ${st.busy ? 'disabled' : ''}>Tick all</button>
       <button type="button" class="btn-small" onclick="moveTickAll(false)" ${st.busy ? 'disabled' : ''}>Untick all</button>
     </div>
-    <table class="stats-table"><thead><tr><th>Move</th><th>Lab</th><th>${escapeHTML(moveName(st.from))}</th><th>${escapeHTML(moveName(st.to))}</th><th>If ticked</th></tr></thead><tbody>${rows.map(r => `
+    <table class="stats-table"><thead><tr><th>Move</th><th>Lab</th><th>${escapeHTML(moveName(st.from))}</th><th>${escapeHTML(moveName(st.to))}</th><th>If ticked</th></tr></thead><tbody>${rows.map((r, i) => `${heads && (!i || rows[i - 1].group !== r.group) ? `<tr class="acct-head"><td colspan="5" style="cursor:default;">${escapeHTML(r.group)}</td></tr>` : ''}
       <tr><td>${r.from ? `<input type="checkbox" style="width:auto;" ${st.ticks.has(r.lab_id) ? 'checked' : ''} ${st.busy ? 'disabled' : ''} onchange="moveTick('${jsAttr(r.lab_id)}', this.checked)"/>` : ''}</td>
       <td>${escapeHTML(labTitle(r.lab_id))}</td><td>${copy(st.from, r, r.from, r.fromPhotos)}</td><td>${copy(st.to, r, r.to, r.toPhotos)}</td>
       <td>${!r.from ? '<span class="hint" style="margin:0;">nothing to move</span>' : r.to ? 'the two copies trade places' : 'moves to the second account'}</td></tr>`).join('')}</tbody></table>
@@ -4874,8 +4970,7 @@ async function openNoteModal(userId, labId) {
   $('note-admin-title').textContent = name ? 'Message to ' + name : 'Message';
   $('note-admin-heading').value = getText('noteTitle'); $('note-admin-button').value = getText('noteDismiss');
   $('note-admin-body').value = ''; $('note-admin-status').textContent = ''; $('note-admin-send').disabled = false;
-  const labs = state.labs.slice().sort((x, y) => String(x.title).localeCompare(String(y.title), undefined, { numeric: true }));
-  $('note-admin-lab').innerHTML = '<option value="">No particular lab</option>' + labs.map(l => `<option value="${escapeHTML(l.id)}" ${l.id === labId ? 'selected' : ''}>${escapeHTML(l.title)}</option>`).join('');
+  $('note-admin-lab').innerHTML = '<option value="">No particular lab</option>' + labOptionsHTML(null, labId);
   $('note-admin-list').innerHTML = '';
   openModal('note-admin-modal'); setTimeout(() => { if (noteSt.admin === a) $('note-admin-body').focus(); }, 50);
   noteAdminList();
