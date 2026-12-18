@@ -15,7 +15,8 @@ export const KEEP_DAYS = 30;        // a backup older than this is deleted (the 
 export const BACKUP_EVERY_DAYS = 7; // the scheduled job makes a new backup when the newest verified one is this old
 export const TABLES = ['lab_entries', 'students', 'seats', 'classes', 'group_members', 'help_threads', 'help_messages', 'user_prefs', 'labs', 'lab_content', 'folders', 'site_content', 'attachments', 'item_groups', 'item_users', 'item_edit_groups', 'item_edit_users', 'account_folders', 'account_folder_users', 'account_folder_classes', 'entry_moves', 'help_notify', 'lab_revisions',
   'oral_banks', 'oral_settings', 'oral_sessions', 'oral_messages', 'oral_reports', 'oral_usage', 'oral_testers', 'oral_tester_groups'];   // the Socratic tutor: banks, settings, every student conversation, problem reports, usage (added 2026-11-13)
-const ORDER = { oral_banks: 'id', oral_settings: 'key', oral_sessions: 'id', oral_messages: 'id', oral_reports: 'id', oral_usage: 'user_id,day', oral_testers: 'user_id', oral_tester_groups: 'group_id' };   // an explicit order, so paging through a table of more than 1000 rows cannot skip or repeat one
+TABLES.push('student_messages', 'student_message_replies');   // messages an admin sent to one account, and the student's replies (added 2026-12-18, when students could first reply)
+const ORDER = { oral_banks: 'id', oral_settings: 'key', oral_sessions: 'id', oral_messages: 'id', oral_reports: 'id', oral_usage: 'user_id,day', oral_testers: 'user_id', oral_tester_groups: 'group_id', student_messages: 'id', student_message_replies: 'id' };   // an explicit order, so paging through a table of more than 1000 rows cannot skip or repeat one
 
 export function loadKey() {
   const k = (process.env.SUPABASE_SERVICE_ROLE_KEY || (fs.existsSync(KEY_FILE) ? fs.readFileSync(KEY_FILE, 'utf8') : '')).trim();

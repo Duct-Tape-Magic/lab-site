@@ -999,6 +999,7 @@
     <button onclick="openStatsModal()">Stats</button>
     <button onclick="openMaterialsModal()">Materials</button>
     <button onclick="openHelpModal()">Help<span class="help-count" id="help-count" hidden></span></button>
+    <button onclick="openMessagesModal()">Messages<span class="help-count" id="msg-count" hidden></span></button>
     <button onclick="openUsersModal()">Users</button>
     <button onclick="logoutAdmin()">Log out</button>
   </div>
@@ -1334,6 +1335,16 @@
   </div>
 </div>
 
+<!-- Messages: the conversations with students (a message from an admin, and the student's reply) -->
+<div class="modal-backdrop" id="messages-modal">
+  <div class="modal modal-wide">
+    <button class="modal-close" onclick="closeModal('messages-modal')">×</button>
+    <h2>Messages</h2>
+    <p style="font-size:13px; color:var(--muted); margin-bottom:1.25rem; line-height:1.6;">Replies students have written to your messages. Click a row to read the whole conversation and to write back. To start a conversation, use "Message…" on an account in Users, in Stats → Results, or above a student's entries.</p>
+    <div id="messages-body"></div>
+  </div>
+</div>
+
 <!-- Help requests -->
 <div class="modal-backdrop" id="help-modal">
   <div class="modal modal-wide">
@@ -1397,7 +1408,7 @@
   <div class="modal modal-narrow">
     <button class="modal-close" onclick="closeModal('note-admin-modal')">×</button>
     <h2 id="note-admin-title">Message</h2>
-    <p style="font-size:13px; color:var(--muted); margin-bottom:1.25rem; line-height:1.6;">The message pops up on this account's screen the next time they open the site, or within about a minute if they are working on it now. It stays until they press the button under it. They cannot reply.</p>
+    <p style="font-size:13px; color:var(--muted); margin-bottom:1.25rem; line-height:1.6;">The message pops up on this account's screen the next time they open the site, or within about a minute if they are working on it now. It stays until they press the button under it. They can reply once to each message; a reply shows up under Messages in the admin bar.</p>
     <div class="form-row"><label>Heading</label><input type="text" id="note-admin-heading" maxlength="120" oninput="$('note-admin-status').textContent = ''"/></div>
     <div class="form-row"><label>Message</label><textarea id="note-admin-body" maxlength="2000" style="min-height:110px;" oninput="$('note-admin-status').textContent = ''"></textarea></div>
     <div class="form-row"><label>Button under the message</label><input type="text" id="note-admin-button" maxlength="40" oninput="$('note-admin-status').textContent = ''"/></div>
@@ -1446,7 +1457,9 @@
     <h2 id="note-title" style="margin-bottom:1rem;"></h2>
     <p id="note-about" style="font-size:13px; color:var(--muted); margin-bottom:1rem;" hidden></p>
     <div id="note-body" style="white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.7;"></div>
-    <div class="modal-actions"><button class="btn btn-accent" id="note-ok" onclick="noteDismiss()"></button></div>
+    <div class="form-row" id="note-reply" style="margin:1.25rem 0 0;" hidden><textarea id="note-reply-body" maxlength="2000" style="min-height:90px;"></textarea></div>
+    <p class="soc-ok" id="note-reply-status" style="margin:1rem 0 0;" hidden></p>
+    <div class="modal-actions"><button class="btn btn-accent" id="note-ok" onclick="noteDismiss()"></button><button class="btn" id="note-reply-btn" onclick="noteReply()"></button></div>
   </div>
 </div>
 
@@ -1546,7 +1559,7 @@ const DEFAULTS = {
   seatManaged: 'This account was created by your teacher with an access code. It has no name and no email address. You can delete it below at any time.',
   privacyLink: 'Privacy',
   privacyTitle: 'Privacy',
-  privacyBody: '<p>This site publishes lab procedures. You can use it without an account, but many labs need a class code.</p><p><strong>What is stored.</strong> With Google sign-in: your name and email. With a class code: a seat number, plus a label if your teacher adds one, and no name or email. For both: your lab entries and photos, Get help messages, messages an administrator sends you through the site, Socratic 1 conversations, your color theme, and a record of your visits while signed in (pages opened, device type). Entries are stored so your work is safer than in your browser alone.</p><p><strong>Who sees it.</strong> You and the site administrators. Nothing is sold and no advertising is shown. Three services handle data for the site: Supabase hosts the database, Resend emails Get help messages to the administrators, and Google Fonts supplies the fonts.</p><p><strong>Socratic 1</strong> (in beta; not yet available to Chem 10 accounts) is an AI chemistry review tool. Its replies come from an AI model made by Anthropic, so the server of this site sends Anthropic the text of each conversation. Nothing else is sent: no name, email, class code, seat or class. Do not type personal details into Socratic 1.</p><p><strong>Deleting your data.</strong> While signed in, click the greeting at the top of the page and choose Delete my account. This permanently removes everything listed above except the visit record, which is no longer linked to you. A class code stops working. Backups are deleted after 30 days.</p>',
+  privacyBody: '<p>This site publishes lab procedures. You can use it without an account, but many labs need a class code.</p><p><strong>What is stored.</strong> With Google sign-in: your name and email. With a class code: a seat number, plus a label if your teacher adds one, and no name or email. For both: your lab entries and photos, Get help messages, messages an administrator sends you through the site and your replies to them, Socratic 1 conversations, your color theme, and a record of your visits while signed in (pages opened, device type). Entries are stored so your work is safer than in your browser alone.</p><p><strong>Who sees it.</strong> You and the site administrators. Nothing is sold and no advertising is shown. Three services handle data for the site: Supabase hosts the database, Resend emails Get help messages to the administrators, and Google Fonts supplies the fonts.</p><p><strong>Socratic 1</strong> (in beta; not yet available to Chem 10 accounts) is an AI chemistry review tool. Its replies come from an AI model made by Anthropic, so the server of this site sends Anthropic the text of each conversation. Nothing else is sent: no name, email, class code, seat or class. Do not type personal details into Socratic 1.</p><p><strong>Deleting your data.</strong> While signed in, click the greeting at the top of the page and choose Delete my account. This permanently removes everything listed above except the visit record, which is no longer linked to you. A class code stops working. Backups are deleted after 30 days.</p>',
   notFoundTitle: 'Page not found',
   notFoundBody: 'That link does not go anywhere. It may have been moved or unpublished.',
   notFoundHome: 'Go to the home page',
@@ -1612,6 +1625,11 @@ const DEFAULTS = {
   noteTitle: 'A message for you',
   noteAbout: 'About {lab}',
   noteDismiss: 'Got it',
+  noteReply: 'Reply',
+  noteReplyPlaceholder: 'Write your reply…',
+  noteReplySend: 'Send reply',
+  noteReplySent: 'Your reply was sent.',
+  noteReplyFailed: 'Your reply could not be sent. Please try again.',
   helpResolvedNote: 'This question was marked as answered. You can still write back.',
   helpEmailFrom: 'OHS Chem Labs <help@ohschemlabs.com>',
   helpEmailSubject: 'Help request: {lab}',
@@ -1691,7 +1709,7 @@ const SITE_TEXT_GROUPS = [
   { label: 'Interactive labs', keys: ['entriesSaved', 'entriesClear', 'entriesClearConfirm', 'entriesClearFailed', 'entriesSaveFailed', 'photoSyncFailed', 'notesLabel', 'notesPlaceholder', 'answerPlaceholder', 'tableAddRow', 'tableShowNumbers', 'tableHideNumbers', 'photoAdd', 'photoChange', 'photoRemove', 'calloutSafety', 'calloutWarning', 'calloutInfo', 'calloutTip', 'calloutHint', 'figurePending', 'graphEmpty', 'graphFitLinear', 'graphFitExponential', 'graphFitReciprocal'] },
   { label: 'Report tab', keys: ['procedureTab', 'reportTab', 'reportPreview', 'reportStyleTitle', 'reportRequired', 'reportHint', 'reportWords', 'reportWordsAim', 'reportEmptyRequired', 'reportTableLabel', 'reportFigureLabel', 'reportMissingRef', 'reportNoPhotoYet'] },
   { label: 'Get help', keys: ['helpButton', 'helpIntro', 'helpLoginNudge', 'helpMessagePlaceholder', 'helpSend', 'helpSent', 'helpError', 'helpAutoReply', 'helpAutoLabel', 'helpYou', 'helpTeacher', 'helpResolvedNote', 'helpEmailFrom', 'helpEmailSubject'] },
-  { label: 'Messages to students (what a new message starts with; each message has its own heading and button)', keys: ['noteTitle', 'noteAbout', 'noteDismiss'] },
+  { label: 'Messages to students (what a new message starts with; each message has its own heading and button)', keys: ['noteTitle', 'noteAbout', 'noteDismiss', 'noteReply', 'noteReplyPlaceholder', 'noteReplySend', 'noteReplySent', 'noteReplyFailed'] },
   { label: 'Widgets (shared by every tool; each widget\'s own words are on its page in the Widgets tab)', keys: ['widgetStart', 'widgetStop', 'widgetLoading', 'widgetNoCamera', 'widgetFailed', 'widgetDenied', 'widgetUnavailable', 'widgetGetHelp', 'widgetNoTable', 'widgetSignIn'] },
   { label: 'Errors and fallbacks', keys: ['notFoundTitle', 'notFoundBody', 'notFoundHome', 'unavailableTitle', 'unavailableBody', 'fallbackBanner', 'errorBanner'] }
 ];
@@ -1717,7 +1735,7 @@ const TEXT_LABELS = {
   photoAdd: 'Add photo button', photoChange: 'Change photo button', photoRemove: 'Remove photo button',
   calloutSafety: 'Safety box label', calloutWarning: 'Caution box label', calloutInfo: 'Note box label', calloutTip: 'Tip box label', calloutHint: 'Hint box label', figurePending: 'Missing figure text', graphEmpty: 'Empty graph message',
   procedureTab: 'Procedure tab label', reportTab: 'Report tab label', reportPreview: 'Preview report button', reportStyleTitle: 'Style guide heading', reportRequired: 'Required badge', reportHint: 'Hint toggle', reportWords: 'Word count', reportWordsAim: 'Word range hint', reportEmptyRequired: 'Empty required question note', reportTableLabel: 'Table caption word', reportFigureLabel: 'Figure caption word', reportMissingRef: 'Missing table/graph message', reportNoPhotoYet: 'No photo yet message',
-  noteTitle: 'Heading a new message starts with', noteAbout: 'Lab line above a message ({lab})', noteDismiss: 'Button word a new message starts with',
+  noteTitle: 'Heading a new message starts with', noteAbout: 'Lab line above a message ({lab})', noteDismiss: 'Button word a new message starts with', noteReply: 'Reply button under a message', noteReplyPlaceholder: 'Reply box placeholder', noteReplySend: 'Send reply button', noteReplySent: 'Reply sent confirmation', noteReplyFailed: 'Reply could not be sent',
   helpButton: 'Get help button', helpIntro: 'Help panel intro', helpLoginNudge: 'Help: log-in nudge', helpMessagePlaceholder: 'Help: question placeholder', helpSend: 'Help: send button', helpSent: 'Help: sent confirmation', helpError: 'Help: send failed', helpAutoReply: 'Help: automatic first reply (site default)', helpAutoLabel: 'Help: label on the automatic reply', helpYou: 'Help: your name in the thread', helpTeacher: 'Help: teacher name in the thread', helpResolvedNote: 'Help: resolved note', helpEmailFrom: 'Help: email sender', helpEmailSubject: 'Help: email subject ({lab} = lab title)',
   widgetStart: 'Widget: Start button', widgetStop: 'Widget: Stop button', widgetLoading: 'Widget: starting message', widgetNoCamera: 'Widget: no-camera note', widgetFailed: 'Widget: could-not-start message', widgetDenied: 'Widget: camera-not-allowed message', widgetUnavailable: 'Widget: not-available message', widgetGetHelp: 'Widget: Get help button', widgetSignIn: 'Widget: sign-in note',
   socModel: 'Socratic 1: model menu (read by screen readers)', socModelOffline: 'Socratic 1: model in the menu while its computer is off ({model})', socOffline: 'Socratic 1: the local model is off', socOfflineWait: 'Socratic 1: the local model went off while a message was waiting', socLoading: 'Socratic 1: the local model is starting', socReading: 'Socratic 1: the local model is reading ({n} = percent)', socQueued: 'Socratic 1: waiting in line for the local model ({n} ahead)', socCancel: 'Socratic 1: stop waiting button', socNotOpen: 'Socratic 1: not open to this account',
@@ -4918,10 +4936,11 @@ async function moveFinishPending() {
    over a running camera tool (it would cover a recording); it waits for the next look.
    ============================================================ */
 const NOTE_EVERY_MS = 60 * 1000, NOTE_GAP_MS = 20 * 1000;   // a look every minute while the page is open (owner: "the next time they open the site or as they're working")
-const noteSt = { at: 0, busy: false, queue: [], current: null, preview: false, done: new Set(), admin: null };
+const noteSt = { at: 0, busy: false, queue: [], current: null, preview: false, done: new Set(), admin: null, replyFor: null, sending: false };
 function noteBlocked() { for (const w of ltLiveWidgets) if (w.pausable) return true; return false; }
 function noteErr(error) { const m = (error && error.message) || String(error || ''); return /student_messages|PGRST205|42P01/.test(m + ' ' + ((error && error.code) || '')) && /find|exist|schema/i.test(m) ? 'Messages are not set up in the database yet.' : m; }
 async function noteCheck(force) {
+  msgCount();   // an admin's count of new replies rides on the same looks
   if (!sb || !hasAccount() || state.source !== 'live' || document.hidden || noteSt.busy) return;
   const now = Date.now(); if (!force && now - noteSt.at < NOTE_GAP_MS) return;
   noteSt.at = now; noteSt.busy = true;
@@ -4941,6 +4960,30 @@ function noteFill(m) {
   $('note-about').textContent = lab ? fmt('noteAbout', { lab: lab.title }) : ''; $('note-about').hidden = !lab;
   $('note-body').textContent = m.body;
   $('note-ok').textContent = m.button || getText('noteDismiss');
+  // The reply box (owner, 2026-12-18: "I want them to be able to reply"). A message shown again after Escape or a click outside
+  // keeps what was typed: the box is emptied only when a different message comes up.
+  const key = m.id == null ? 'preview' : m.id;
+  if (noteSt.replyFor !== key) { noteSt.replyFor = key; $('note-reply-body').value = ''; $('note-reply').hidden = true; $('note-reply-status').hidden = true; $('note-reply-btn').hidden = false; $('note-reply-btn').disabled = false; }
+  $('note-reply-body').placeholder = getText('noteReplyPlaceholder');
+  $('note-reply-btn').textContent = getText($('note-reply').hidden ? 'noteReply' : 'noteReplySend');
+}
+// The second button under a message: the first press opens the box, the next one sends what is in it. One reply per message
+// (message_reply refuses a second); a sent reply also marks the message seen, and the pop-up stays until its own button is pressed.
+async function noteReply() {
+  const box = $('note-reply'), ta = $('note-reply-body'), btn = $('note-reply-btn'), st = $('note-reply-status'), m = noteSt.current;
+  if (box.hidden) { box.hidden = false; btn.textContent = getText('noteReplySend'); try { ta.focus(); } catch (e) { /* ignore */ } return; }
+  const body = ta.value.trim(); if (!body) { try { ta.focus(); } catch (e) { /* ignore */ } return; }
+  const sent = text => { box.hidden = true; btn.hidden = true; st.textContent = text; st.hidden = false; };
+  if (noteSt.preview || !m) { sent('Preview: nothing was sent. The student would see: ' + getText('noteReplySent')); return; }
+  if (noteSt.sending) return;
+  noteSt.sending = true; btn.disabled = true;
+  try {
+    const res = await withTimeout(rpc('message_reply', { p_id: m.id, p_body: body }), CONFIG.FETCH_TIMEOUT_MS, 'reply');
+    if (res !== 'ok' && res !== 'already') throw new Error(String(res));
+    noteSt.done.add(m.id); noteSt.queue = noteSt.queue.filter(x => x.id !== m.id);   // seen now: it must not come back at the next look
+    if (noteSt.current === m) sent(getText('noteReplySent'));
+  } catch (e) { console.warn('reply not sent:', e.message || e); toast(getText('noteReplyFailed'), true); }   // the words stay in the box
+  finally { noteSt.sending = false; btn.disabled = false; }
 }
 function noteShow() {
   const bd = $('note-modal');
@@ -4958,7 +5001,7 @@ function noteDismiss() {
   rpc('message_seen', { p_id: m.id }).catch(e => console.warn('message not marked seen:', e.message || e));   // if this fails the message shows once more after a reload
   noteShow();
 }
-function noteReset() { noteSt.queue = []; noteSt.current = null; noteSt.preview = false; noteSt.done.clear(); noteSt.at = 0; $('note-modal').classList.remove('open'); }   // signed out, or another account: the last one's message must not stay on screen
+function noteReset() { noteSt.queue = []; noteSt.current = null; noteSt.preview = false; noteSt.done.clear(); noteSt.at = 0; noteSt.replyFor = null; $('note-reply-body').value = ''; $('note-modal').classList.remove('open'); msgCount(true); }   // signed out, or another account: the last one's message must not stay on screen
 
 // ----- the admin's side: one box per account, opened from the account's row or from the bar above its entries -----
 async function openNoteModal(userId, labId) {
@@ -4977,13 +5020,22 @@ async function openNoteModal(userId, labId) {
 }
 async function noteAdminList() {
   const a = noteSt.admin, box = $('note-admin-list'); if (!a) return;
-  const { data, error } = await sb.from('student_messages').select('id, lab_id, title, body, button, created_at, seen_at').eq('user_id', a.userId).order('created_at', { ascending: false }).limit(50);
+  const [{ data, error }, rep] = await Promise.all([
+    sb.from('student_messages').select('id, lab_id, title, body, button, created_at, seen_at').eq('user_id', a.userId).order('created_at', { ascending: false }).limit(50),
+    sb.from('student_message_replies').select('id, message_id, body, created_at, read_at').eq('user_id', a.userId)]);
   if (noteSt.admin !== a) return;
   if (error) { box.innerHTML = `<div class="lt-error">${escapeHTML(noteErr(error))}</div>`; return; }
-  box.innerHTML = (data || []).length ? '<p class="text-group-label">Sent to this account</p>' + data.map(m => `<div style="border-top:0.5px solid var(--rule); padding:0.7rem 0;">
+  const replyTo = new Map(((rep && rep.data) || []).map(r => [r.message_id, r]));   // if replies are not set up yet, the messages still list
+  const replyHTML = r => r ? `<div style="margin:0.6rem 0 0 0.25rem; padding-left:0.75rem; border-left:2px solid var(--accent);"><div style="font-size:12px; color:var(--muted);">${escapeHTML(a.name || 'Student')} replied · ${escapeHTML(formatDate(r.created_at))}${r.read_at ? '' : ' <span class="help-n">new</span>'}</div><div style="white-space:pre-wrap; overflow-wrap:anywhere; font-size:14px; line-height:1.6;">${escapeHTML(r.body)}</div></div>` : '';
+  box.innerHTML = (data || []).length ? '<p class="text-group-label">Sent to this account, with their replies</p>' + data.map(m => `<div style="border-top:0.5px solid var(--rule); padding:0.7rem 0;">
       ${m.title ? `<div style="font-size:14px; font-weight:500; margin-bottom:0.2rem;">${escapeHTML(m.title)}</div>` : ''}<div style="white-space:pre-wrap; overflow-wrap:anywhere; font-size:14px; line-height:1.6;">${escapeHTML(m.body)}</div>
-      <div style="display:flex; gap:0.75rem; align-items:center; margin-top:0.4rem;"><span style="flex:1; font-size:12px; color:var(--muted);">${escapeHTML(formatDate(m.created_at))}${m.lab_id ? ' · ' + escapeHTML(labTitle(m.lab_id)) : ''} · ${m.seen_at ? 'seen ' + escapeHTML(formatDate(m.seen_at)) : 'not seen yet'}${m.button ? ' · button: ' + escapeHTML(m.button) : ''}</span><button type="button" class="btn-small" onclick="noteDelete(${Number(m.id)})">Delete</button></div>
+      <div style="display:flex; gap:0.75rem; align-items:center; margin-top:0.4rem;"><span style="flex:1; font-size:12px; color:var(--muted);">${escapeHTML(formatDate(m.created_at))}${m.lab_id ? ' · ' + escapeHTML(labTitle(m.lab_id)) : ''} · ${m.seen_at ? 'seen ' + escapeHTML(formatDate(m.seen_at)) : 'not seen yet'}${m.button ? ' · button: ' + escapeHTML(m.button) : ''}</span><button type="button" class="btn-small" onclick="noteDelete(${Number(m.id)}, ${replyTo.has(m.id)})">Delete</button></div>
+      ${replyHTML(replyTo.get(m.id))}
     </div>`).join('') : '';
+  if ([...replyTo.values()].some(r => !r.read_at)) {   // opening the conversation is reading it: the count in the admin bar drops
+    const { error: e2 } = await sb.from('student_message_replies').update({ read_at: new Date().toISOString() }).eq('user_id', a.userId).is('read_at', null);
+    if (e2) console.warn('replies not marked read:', e2.message); else { msgCount(true); if ($('messages-modal').classList.contains('open')) msgLoad(true); }
+  }
 }
 async function noteSend() {
   const a = noteSt.admin, body = $('note-admin-body').value.trim(), st = $('note-admin-status'); if (!a) return;
@@ -4994,17 +5046,67 @@ async function noteSend() {
   btn.disabled = false;
   if (error) { toast('Could not send: ' + noteErr(error), true); return; }
   $('note-admin-body').value = ''; st.textContent = 'Sent';
-  noteAdminList();
+  noteAdminList(); if ($('messages-modal').classList.contains('open')) msgLoad(true);
 }
-async function noteDelete(id) {
-  if (!confirm('Delete this message? If it has not been seen yet, it never will be.')) return;
+async function noteDelete(id, hasReply) {
+  if (!confirm(hasReply ? "Delete this message? The student's reply to it is deleted with it, and cannot be brought back." : 'Delete this message? If it has not been seen yet, it never will be.')) return;
   const { error } = await sb.from('student_messages').delete().eq('id', id);
   if (error) { toast('Could not delete: ' + noteErr(error), true); return; }
-  noteAdminList();
+  noteAdminList(); msgCount(true); if ($('messages-modal').classList.contains('open')) msgLoad(true);
+}
+// ----- the Messages panel (owner, 2026-12-18: "If they reply, it should go into a Messages tab, similar to the Help Requests tab") -----
+// Table student_message_replies (supabase/message-replies-2026-12-18.sql). The admin bar's Messages button carries the number
+// of replies no admin has opened yet; the panel lists one row per account, new replies first, then the newest activity. A row
+// opens that account's message box (openNoteModal), which shows every message with its reply, marks the replies read, and is
+// where the admin writes back. The count is asked for on the same looks as a student's own messages, at most every 20 seconds.
+const msgSt = { at: 0, req: 0, all: false, convs: null };
+async function msgCount(force) {
+  const el = $('msg-count'), show = n => { if (el) { el.textContent = n ? String(n) : ''; el.hidden = !n; } };
+  if (!sb || !isRealAdmin() || state.source !== 'live') { show(0); return; }
+  const now = Date.now(); if (!force && now - msgSt.at < NOTE_GAP_MS) return;
+  msgSt.at = now;
+  try { const { count, error } = await sb.from('student_message_replies').select('id', { count: 'exact', head: true }).is('read_at', null); if (!error && isRealAdmin()) show(count || 0); }
+  catch (e) { /* the next look asks again */ }
+}
+async function openMessagesModal() {
+  if (!isAdmin() || !sb) return;
+  openModal('messages-modal'); $('messages-body').innerHTML = '<p style="color:var(--muted);">Loading…</p>';
+  await msgLoad(); msgCount(true);
+}
+function msgSetAll(all) { msgSt.all = !!all; msgRender(); }
+async function msgLoad(quiet) {   // quiet: refresh under an open message box, without a flash of "Loading…"
+  const body = $('messages-body'), req = ++msgSt.req;
+  try {
+    const [m, r, { students }] = await Promise.all([
+      sb.from('student_messages').select('id, user_id, title, body, created_at, seen_at').order('created_at', { ascending: false }).limit(2000),
+      sb.from('student_message_replies').select('id, message_id, user_id, body, created_at, read_at').order('created_at', { ascending: false }).limit(2000),
+      loadStudentsAndEntries(), acct.ready ? acct : loadAccountFolders()]);
+    if (m.error) throw m.error; if (r.error) throw r.error;
+    if (req !== msgSt.req) return;
+    const byUser = Object.fromEntries(students.map(s => [s.user_id, s])), convs = new Map();
+    const conv = uid => { if (!convs.has(uid)) { const s = byUser[uid] || {}; convs.set(uid, { uid, name: s.full_name || s.email || 'Account not in the list', email: s.seat ? '' : (s.full_name ? s.email || '' : ''), sent: 0, replies: 0, fresh: 0, last: '', lastReply: null, lastSent: null }); } return convs.get(uid); };
+    (m.data || []).forEach(x => { const c = conv(x.user_id); c.sent++; if (!c.lastSent) c.lastSent = x; if (x.created_at > c.last) c.last = x.created_at; });
+    (r.data || []).forEach(x => { const c = conv(x.user_id); c.replies++; if (!x.read_at) c.fresh++; if (!c.lastReply) c.lastReply = x; if (x.created_at > c.last) c.last = x.created_at; });
+    msgSt.convs = [...convs.values()].sort((a, b) => (!!b.fresh - !!a.fresh) || (a.last < b.last ? 1 : a.last > b.last ? -1 : 0));
+    msgRender();
+  } catch (e) { if (req === msgSt.req && !quiet) body.innerHTML = `<div class="lt-error">${escapeHTML(/student_message_replies/.test(e.message || '') ? 'Replies are not set up in the database yet.' : noteErr(e))}</div>`; }
+}
+function msgRender() {
+  const body = $('messages-body'), convs = msgSt.convs; if (!body || !convs) return;
+  const clip = t => { t = String(t || '').replace(/\s+/g, ' ').trim(); return t.length > 160 ? t.slice(0, 160) + '…' : t; };
+  const withReply = convs.filter(c => c.replies), shown = msgSt.all ? convs : withReply, fresh = convs.reduce((n, c) => n + c.fresh, 0);
+  const bar = `<div class="lt-toolbar" style="margin-bottom:1rem;"><button type="button" class="btn-small ${msgSt.all ? '' : 'active'}" onclick="msgSetAll(false)">With replies (${withReply.length})</button><button type="button" class="btn-small ${msgSt.all ? 'active' : ''}" onclick="msgSetAll(true)">Everyone you have written to (${convs.length})</button><span class="hint" style="margin:0 0 0 auto;">${fresh ? `${fresh} new repl${fresh === 1 ? 'y' : 'ies'}` : 'No new replies'}</span></div>`;
+  const rows = shown.map(c => {
+    const line = c.lastReply && (!c.lastSent || c.lastReply.created_at >= c.lastSent.created_at) ? `<span style="color:var(--muted);">Replied:</span> ${escapeHTML(clip(c.lastReply.body))}`
+      : `<span style="color:var(--muted);">You wrote:</span> ${escapeHTML(clip(c.lastSent ? [c.lastSent.title, c.lastSent.body].filter(Boolean).join(': ') : ''))}${c.lastSent ? ` <span style="color:var(--muted);">· ${c.lastSent.seen_at ? 'seen' : 'not seen yet'}</span>` : ''}`;
+    return `<tr class="help-row${c.fresh ? ' unread' : ''}" data-uid="${escapeHTML(c.uid)}" onclick="openNoteModal(this.dataset.uid)"><td style="white-space:nowrap;"><strong>${escapeHTML(c.name)}</strong>${c.fresh ? `<span class="help-n">${c.fresh}</span>` : ''}${c.email ? `<div style="font-size:12px; color:var(--muted);">${escapeHTML(c.email)}</div>` : ''}</td><td style="overflow-wrap:anywhere;">${line}</td><td style="white-space:nowrap;">${c.sent} sent · ${c.replies} repl${c.replies === 1 ? 'y' : 'ies'}</td><td style="white-space:nowrap;">${escapeHTML(formatDate(c.last))}</td></tr>`;
+  }).join('');
+  body.innerHTML = bar + (shown.length ? `<div style="overflow-x:auto;"><table class="stats-table"><thead><tr><th>Student</th><th>Latest</th><th>Messages</th><th>When</th></tr></thead><tbody>${rows}</tbody></table></div>`
+    : `<div class="empty-state" style="padding:1.5rem;">${msgSt.all ? 'No messages sent yet.' : 'No replies yet.'}</div>`);
 }
 function notePreview() {   // shows the admin the pop-up exactly as the account will get it; nothing is sent
   const body = $('note-admin-body').value.trim(); if (!body) { toast('Write a message first', true); return; }
-  noteSt.current = null; noteSt.preview = true;
+  noteSt.current = null; noteSt.preview = true; noteSt.replyFor = null;   // a fresh reply box every time the preview opens
   noteFill({ body, lab_id: $('note-admin-lab').value || null, title: $('note-admin-heading').value.trim(), button: $('note-admin-button').value.trim() }); openModal('note-modal');
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) noteCheck(); });
