@@ -2514,7 +2514,10 @@ function renderPrivacy(view) {
   view.innerHTML = `<section class="page"><h1 class="page-title">${escapeHTML(getText('privacyTitle'))}</h1>
     <div class="home-intro rich-content editable" data-edit="privacyBody" data-rich="true" onclick="handleEditableClick(event, 'privacyBody', true)">${getText('privacyBody')}</div></section>`;
 }
-async function signOutStudent() { await sb.auth.signOut(); state.session = null; state.role = null; navigate('#/'); await reloadCatalogue(); }   // class-only labs leave the list
+// Logging out ends the session on this device only (2026-12-22). The library's default ends every session of the account, which cut off
+// a phone still recording when the student logged out on the computer. Deleting the account still ends all of them.
+const THIS_DEVICE = { scope: 'local' };
+async function signOutStudent() { await sb.auth.signOut(THIS_DEVICE); state.session = null; state.role = null; navigate('#/'); await reloadCatalogue(); }   // class-only labs leave the list
 
 /* ============================================================
    GET HELP — one private thread per student per lab, live both ways.
@@ -2746,7 +2749,7 @@ async function adminIdleCheck() {
   try { localStorage.removeItem(ADMIN_IDLE_KEY); } catch (e) { /* ignore */ }
   helpAdminStop();
   state.adminPreview = false; try { sessionStorage.removeItem('labsite.adminPreview'); } catch (e) { /* ignore */ }
-  await sb.auth.signOut(); state.session = null; state.role = null;
+  await sb.auth.signOut(THIS_DEVICE); state.session = null; state.role = null;
   document.body.classList.remove('admin-mode', 'admin-preview'); renderChrome(); render();
   toast('Signed out after 24 hours without activity. Log in again to keep editing.');
 }
@@ -3208,7 +3211,7 @@ async function tryLogin() {
   btn.disabled = false; btn.textContent = 'Sign in';
   if (error) { toast('Login failed: ' + error.message, true); return; }
   if (roleFromSession(data.session) !== 'admin') {
-    await sb.auth.signOut();
+    await sb.auth.signOut(THIS_DEVICE);
     toast('That account is not an admin account.', true); return;
   }
   state.session = data.session; state.role = 'admin';
@@ -3271,7 +3274,7 @@ async function signInWithGoogle(returnHash) {
 async function logoutAdmin() {
   state.adminPreview = false; document.body.classList.remove('admin-preview'); try { sessionStorage.removeItem('labsite.adminPreview'); } catch (e) { /* ignore */ }
   helpAdminStop();
-  await sb.auth.signOut();
+  await sb.auth.signOut(THIS_DEVICE);
   state.session = null; state.role = null; state.content = {};
   document.body.classList.remove('admin-mode');
   await reloadCatalogue();
@@ -6202,6 +6205,7 @@ async function ltFetchCloud(labId, ms = ltCloud.timeout) {
    _savedAt and _sync never leave the device. ltCloud is the real transport; entriesSelfTest passes a made-up one. */
 const LT_LOCAL_ONLY = ['_savedAt', '_sync'];
 const LT_SYNC_EVERY_MS = 20000;
+const LT_RUN_SEND_MS = 4000;   // while a run is being recorded, no reading waits longer than this to be sent: one reading a second never leaves the pause an ordinary upload waits for (2026-12-22)
 function ltCloudData(entries) { const d = { ...(entries || {}) }; for (const k of LT_LOCAL_ONLY) delete d[k]; return d; }
 function ltSameValue(a, b) { return a === b || (a != null && b != null && typeof a === 'object' && typeof b === 'object' && JSON.stringify(a) === JSON.stringify(b)); }
 const ltCloud = {
@@ -6249,7 +6253,7 @@ function ltBind(area, labId, cloud = null, readOnly = false, opt = {}) {
   if (T) { const before = ltBindings.get(bindKey); if (before) before.retire(); }   // its last keystrokes reach the device copy before we read it
   const entries = readOnly ? { ...(cloud?.data || {}) } : (() => { try { return JSON.parse(localStorage.getItem(bindKey) || '{}') || {}; } catch (e) { return {}; } })();   // one object for the life of the page: the widget host and every handler hold it
   let photoReset = Promise.resolve();   // awaited before any device photo is read
-  let timer = null, cloudTimer = null, storeWarned = false, retired = false;
+  let timer = null, cloudTimer = null, unsentSince = 0, storeWarned = false, retired = false;
   // ---- sync state (see "Entry sync" above) ----
   const dirty = new Set();   // fields changed on this device that the account has not confirmed
   let baseV = null;          // the account version this device copy matches (null: none known, or the account has no copy)
@@ -6317,7 +6321,14 @@ function ltBind(area, labId, cloud = null, readOnly = false, opt = {}) {
     if (readOnly || retired) return;
     lastTyped = Date.now();
     clearTimeout(timer); timer = setTimeout(storeNow, 300);
-    if (T) { clearTimeout(cloudTimer); cloudTimer = setTimeout(() => { cloudTimer = null; syncNow(); }, 1500); }
+    if (T) sendSoon();
+  };
+  const sendSoon = () => {   // the upload, 1.5 seconds after the last change; during a run at the latest LT_RUN_SEND_MS after the first change still waiting
+    const now = Date.now();
+    if (!cloudTimer) unsentSince = now;
+    clearTimeout(cloudTimer);
+    const wait = recording() ? Math.max(0, Math.min(1500, unsentSince + (T.runSendMs || LT_RUN_SEND_MS) - now)) : 1500;
+    cloudTimer = setTimeout(() => { cloudTimer = null; syncNow(); }, wait);
   };
   const recording = () => !!(area._ltWidgetHost && area._ltWidgetHost.recording && area._ltWidgetHost.recording());
   // One sync at a time, in order: send what is unsent, then (while the page is still shown) look for news.
@@ -6354,7 +6365,7 @@ function ltBind(area, labId, cloud = null, readOnly = false, opt = {}) {
       if (!c || retired || !area.isConnected || recording()) return;
       if (!c.none && c.data && c.data._moved && c.data._moved !== entries._moved && area.id === 'lab-content-area') { storeNow(); render(); return; }   // an admin moved work between accounts: open the lab afresh (photos included)
       const changed = merge(c); store(); show(changed);
-      if (dirty.size && !cloudTimer) cloudTimer = setTimeout(() => { cloudTimer = null; syncNow(); }, 1500);
+      if (dirty.size && !cloudTimer) sendSoon();
     }).catch(e => { queued = false; console.warn('entry sync:', e && e.message ? e.message : e); });
     return chain;
   };
@@ -10441,6 +10452,16 @@ async function entriesSyncSelfTest(r) {
     // the same field on both devices: the last save wins, for that field only
     type(A, 'q', 'phone'); type(B, 'q', 'laptop, later'); type(B, 'f', '99'); await A._ltSync.now(); await B._ltSync.now(); await A._ltSync.now();
     if (acct.row.data.q !== 'laptop, later' || text(A, 'q') !== 'laptop, later' || text(A, 'f') !== '99' || text(A, 'n') !== 'typed with no connection') throw new Error('two devices on one field did not settle on the last save');
+    // a run whose readings come faster than the pause an upload waits for is sent while it is still going, not only after it (2026-12-22)
+    {
+      fake.runSendMs = 400; const n0 = acct.saves.length, w3 = A._ltWidgetHost.runWriter('runa', ro);
+      for (let i = 0; i < 12; i++) { w3.add(String(i), [String(i), '', '1']); await new Promise(res => setTimeout(res, 100)); }
+      const during = acct.saves.length - n0, there = acct.row.data['runa.rows'] || 0;
+      w3.end(); delete fake.runSendMs;
+      if (during < 2 || there < 6) throw new Error('a run was not uploaded while it was being recorded: ' + during + ' uploads, ' + there + ' rows');
+      await A._ltSync.now(); if (acct.row.data['runa.rows'] !== 12 || acct.row.data['runa.r12c2'] !== '11') throw new Error('the end of a run did not reach the account');
+      A._ltWidgetHost.runClear('runa', ro); await A._ltSync.now(); await B._ltSync.now();
+    }
     // while a run is being recorded, news waits; the recording itself still goes up
     const w2 = A._ltWidgetHost.runWriter('runa', ro); w2.add('0', ['1', '', '1']);
     type(B, 'f', '100'); await B._ltSync.now(); await A._ltSync.now();
