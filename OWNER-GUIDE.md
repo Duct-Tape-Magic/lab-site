@@ -54,6 +54,10 @@ Put each course's labs in a folder. Edit the folder, set "Who can open it" to "S
 - Video: upload to YouTube as **Unlisted**, paste the link. Never upload video files to the site.
 - Documents: export handouts as PDF so students can read them without downloading. Word/Excel files are offered as downloads.
 
+## Your copy of the labs
+
+`Lab Site Labs` in your Mac's home folder holds every lab in the site's folder structure, updated weekly. To update it right away, run `node scripts/lab-mirror.mjs` in the project folder; `node scripts/lab-mirror.mjs status` shows when it last ran. Changes made there do not reach the site.
+
 ## If something goes wrong
 
 - **Site shows "Showing a saved copy…"**: Supabase is unreachable. Students still see public labs. Check status.supabase.com; check the Supabase dashboard for the project's health. Locked labs wait until the connection returns.
